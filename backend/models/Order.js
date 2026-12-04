@@ -29,6 +29,11 @@ const orderItemSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    // USNs sold for this line (Longines / Rado / Tissot). Set at fulfillment when available.
+    soldUsns: {
+      type: [String],
+      default: [],
+    },
   },
   { _id: false }
 );

@@ -13,6 +13,7 @@ const compareProductChanges = (oldProduct, newProduct) => {
     'sku',
     'category',
     'inventory',
+    'availableUsns',
     'price',
     'oldPrice',
     'description',
@@ -38,18 +39,18 @@ const compareProductChanges = (oldProduct, newProduct) => {
     const newValue = newData[field]
 
     // Handle different data types
-    if (field === 'images') {
+    if (field === 'images' || field === 'availableUsns') {
       // Compare arrays 
-      const oldImages = Array.isArray(oldValue) ? oldValue : []
-      const newImages = Array.isArray(newValue) ? newValue : []
+      const oldArr = Array.isArray(oldValue) ? oldValue : []
+      const newArr = Array.isArray(newValue) ? newValue : []
       // Don't sort the arrays when stringifying to avoid mutating the original arrays and to track order changes
-      const oldImagesStr = JSON.stringify(oldImages)
-      const newImagesStr = JSON.stringify(newImages)
+      const oldStr = JSON.stringify(oldArr)
+      const newStr = JSON.stringify(newArr)
 
-      if (oldImagesStr !== newImagesStr) {
+      if (oldStr !== newStr) {
         changes[field] = {
-          old: oldImages,
-          new: newImages,
+          old: oldArr,
+          new: newArr,
         }
       }
     } else if (field === 'inventory' || field === 'price' || field === 'oldPrice') {

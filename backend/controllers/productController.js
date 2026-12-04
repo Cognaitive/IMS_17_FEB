@@ -14,12 +14,14 @@ const {
 } = require("../utils/storeEligibility");
 const { gatePublishPriceAnomaly } = require("../utils/publishPriceGate");
 const { gateInventoryWrite } = require("../utils/inventoryAnomaly");
+const { sanitizeProductUsns } = require("../utils/usn");
 const { migrateUrlsToDoSpaces, migrateUrlsToDoSpacesInBackground } = require("../utils/doSpacesImageMigrator");
 const { isStaff, canAccessBrand, staffWriteError } = require("../utils/staffPermissions");
 const {
   createdAuthorshipFields,
   updatedAuthorshipFields,
 } = require("../utils/listingAuthorship");
+const UsnSale = require("../models/UsnSale");
 
 /** Audit rejected inventory writes without applying them. */
 const logBlockedInventoryAttempt = (req, product, gate) => {
@@ -322,7 +324,7 @@ const getProduct = async (req, res) => {
   try {
     // Include legacy fields for migration: imageUrl, image.url
     const product = await Product.findById(req.params.id)
-      .select('brand sku category inventory price oldPrice images imageUrl image.url description title caseMaterial dialColor waterResistance warrantyPeriod movement gender strapColor caseShape caseSize strapMaterial seoTitle seoDescription seoKeywords seoImage createdAt updatedAt')
+      .select('brand sku category inventory availableUsns price oldPrice images imageUrl image.url description title caseMaterial dialColor waterResistance warrantyPeriod movement gender strapColor caseShape caseSize strapMaterial seoTitle seoDescription seoKeywords seoImage createdAt updatedAt')
       .lean();
 
     if (!product) {
@@ -368,6 +370,11 @@ const createProduct = async (req, res) => {
     delete productData.confirmInventoryAnomaly;
 
     applyImageNormalization(productData);
+
+    const usnGate = sanitizeProductUsns(productData, productData.brand);
+    if (!usnGate.ok) {
+      return res.status(400).json({ success: false, message: usnGate.message });
+    }
 
     const inventoryGate = gateInventoryWrite(productData, productData, req.body || {});
     if (!inventoryGate.ok) {
@@ -486,6 +493,12 @@ const updateProduct = async (req, res) => {
       }
     }
 
+    const brandForUsn = updateData.brand !== undefined ? updateData.brand : currentProduct.brand;
+    const usnGate = sanitizeProductUsns(updateData, brandForUsn);
+    if (!usnGate.ok) {
+      return res.status(400).json({ success: false, message: usnGate.message });
+    }
+
     const mergedForStore = { ...currentProduct.toObject(), ...updateData };
     // Never auto-promote to live — owner/admin must Approve & publish.
     // Demote when product no longer meets title+image+price eligibility.
@@ -592,6 +605,7 @@ const patchProduct = async (req, res) => {
       "sku",
       "category",
       "inventory",
+      "availableUsns",
       "price",
       "oldPrice",
       "description",
@@ -619,6 +633,13 @@ const patchProduct = async (req, res) => {
       updateObj[key] = updates[key];
     }
     applyImageNormalization(updateObj);
+
+    const brandForUsn =
+      updateObj.brand !== undefined ? updateObj.brand : currentProduct.brand;
+    const usnGate = sanitizeProductUsns(updateObj, brandForUsn);
+    if (!usnGate.ok) {
+      return res.status(400).json({ success: false, message: usnGate.message });
+    }
 
     // Handle oldPrice logic based on checkbox and price change
     if (updates.price !== undefined) {
@@ -1211,6 +1232,31 @@ const updateDashboardStatsInBackground = async () => {
   });
 };
 
+// @desc    Sold USN history for a product (Longines / Rado / Tissot)
+// @route   GET /api/products/:id/usn-sales
+// @access  Private (IMS)
+const getProductUsnSales = async (req, res) => {
+  try {
+    const product = await Product.findById(req.params.id).select("brand sku").lean();
+    if (!product) {
+      return res.status(404).json({ message: "Product not found" });
+    }
+    if (!canAccessBrand(req.user, product.brand)) {
+      return res.status(403).json({ message: "You don't have access to this brand" });
+    }
+
+    const includeVoided =
+      req.query.includeVoided === "1" || req.query.includeVoided === "true";
+    const filter = { product: product._id };
+    if (!includeVoided) filter.voided = { $ne: true };
+
+    const sales = await UsnSale.find(filter).sort({ soldAt: -1 }).lean();
+    res.json({ success: true, data: sales });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
 module.exports = {
   getProducts,
   getProduct,
@@ -1222,6 +1268,7 @@ module.exports = {
   getBrands,
   bulkPatchProducts,
   bulkDeleteProducts,
+  getProductUsnSales,
   updateDashboardStatsInBackground,
   clearBrandsCache,
 };
