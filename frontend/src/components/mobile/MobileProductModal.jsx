@@ -4,8 +4,10 @@ import { useCreateProduct, usePatchProduct, useProduct } from '../../hooks/usePr
 // Unified image pipeline: use product.images directly
 import { getDisplayBrand } from '../../utils/brandUtils'
 import { isStaff } from '../../utils/roles'
+import { isUsnBrand, normalizeUsnList } from '../../utils/usn'
 import ImageGallery from '../ImageGallery'
 import ImageManager from '../ImageManager'
+import UsnListEditor from '../UsnListEditor'
 import {
   CATEGORY_OPTIONS,
   CASE_MATERIAL_OPTIONS,
@@ -50,6 +52,7 @@ const MobileProductModal = ({
     title: '',
     category: '',
     inventory: 0,
+    availableUsns: [],
     price: 0,
     oldPrice: 0,
     description: '',
@@ -186,6 +189,9 @@ const MobileProductModal = ({
       title: displayProduct.title || '',
       category: displayProduct.category || '',
       inventory: displayProduct.inventory ?? 0,
+      availableUsns: Array.isArray(displayProduct.availableUsns)
+        ? [...displayProduct.availableUsns]
+        : [],
       price: displayProduct.price ?? 0,
       oldPrice: displayProduct.oldPrice ?? displayProduct.price ?? 0,
       description: displayProduct.description || '',
@@ -389,13 +395,19 @@ const MobileProductModal = ({
     saveCustomOption('warrantyPeriod', formData.warrantyPeriod)
 
     try {
+      const usnsPayload = isUsnBrand(formData.brand)
+        ? normalizeUsnList(formData.availableUsns)
+        : []
+
       if (mode === 'create') {
         // Ensure oldPrice = price for new products
         const createData = {
           ...formData,
           title: formData.title || '',
           oldPrice: formData.oldPrice || formData.price || 0,
+          availableUsns: usnsPayload,
         }
+        if (!isUsnBrand(formData.brand)) delete createData.availableUsns
         await createMutation.mutateAsync(createData)
         onClose()
       } else if (mode === 'edit') {
@@ -410,12 +422,16 @@ const MobileProductModal = ({
           title: formData.title || '',
           images: orderedImages,
           samePriceChecked: samePriceChecked,
+          availableUsns: usnsPayload,
         }
 
         // Remove read-only fields
         delete payload.brand
         delete payload.sku
         delete payload.image
+        if (!isUsnBrand(displayProduct?.brand || formData.brand)) {
+          delete payload.availableUsns
+        }
 
         await patchMutation.mutateAsync({
           id: product._id,
@@ -606,6 +622,19 @@ const MobileProductModal = ({
                     className="mobile-form-input"
                   />
                 </div>
+                {isUsnBrand(formData.brand) && (
+                  <div className="mobile-form-group">
+                    <UsnListEditor
+                      usns={formData.availableUsns}
+                      disabled={isBasicInfoReadOnly || mode === 'view'}
+                      classPrefix="mobile-form"
+                      onChange={(next) => {
+                        setIsDirty(true)
+                        setFormData((prev) => ({ ...prev, availableUsns: next }))
+                      }}
+                    />
+                  </div>
+                )}
                 {isBasicInfoReadOnly ? (
                   <div className="mobile-form-group">
                     <label>Price</label>

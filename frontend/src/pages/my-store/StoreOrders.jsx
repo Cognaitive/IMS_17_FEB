@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import storeAdminService from '../../services/storeAdminService';
+import { isUsnBrand } from '../../utils/usn';
 import './StoreDashboard.css';
 import './StoreAdminTables.css';
 
@@ -38,7 +39,9 @@ const StoreOrders = () => {
     orderStatus: '',
     awbCode: '',
     courierName: '',
-    trackingUrl: ''
+    trackingUrl: '',
+    // [{ itemIndex, usns: string[] }] — selected USNs for Longines/Rado/Tissot lines
+    itemSoldUsns: [],
   });
   const [updatingFulfillment, setUpdatingFulfillment] = useState(false);
   const [processingRefund, setProcessingRefund] = useState(false);
@@ -79,20 +82,53 @@ const StoreOrders = () => {
     if (isExpanding) {
       const order = orders.find(o => o._id === id);
       if (order) {
+        const itemSoldUsns = (order.items || []).map((item, itemIndex) => ({
+          itemIndex,
+          usns: Array.isArray(item.soldUsns) ? [...item.soldUsns] : [],
+        }));
         setFulfillmentForm({
           orderStatus: order.orderStatus || 'confirmed',
           awbCode: order.awbCode || '',
           courierName: order.courierName || '',
-          trackingUrl: order.trackingUrl || ''
+          trackingUrl: order.trackingUrl || '',
+          itemSoldUsns,
         });
       }
     }
   };
 
+  const toggleItemUsn = (itemIndex, usn, maxQty) => {
+    setFulfillmentForm((prev) => {
+      const rows = Array.isArray(prev.itemSoldUsns) ? [...prev.itemSoldUsns] : [];
+      let row = rows.find((r) => r.itemIndex === itemIndex);
+      if (!row) {
+        row = { itemIndex, usns: [] };
+        rows.push(row);
+      } else {
+        row = { ...row, usns: [...(row.usns || [])] };
+        const idx = rows.findIndex((r) => r.itemIndex === itemIndex);
+        rows[idx] = row;
+      }
+      const has = row.usns.some((u) => u.toLowerCase() === usn.toLowerCase());
+      if (has) {
+        row.usns = row.usns.filter((u) => u.toLowerCase() !== usn.toLowerCase());
+      } else if (row.usns.length < maxQty) {
+        row.usns = [...row.usns, usn];
+      }
+      return { ...prev, itemSoldUsns: rows };
+    });
+  };
+
   const handleUpdateFulfillment = async (orderId) => {
     try {
       setUpdatingFulfillment(true);
-      const res = await storeAdminService.updateOrderShipment(orderId, fulfillmentForm);
+      const payload = {
+        ...fulfillmentForm,
+        itemSoldUsns: (fulfillmentForm.itemSoldUsns || []).filter(
+          (row) => Array.isArray(row.usns) && row.usns.length > 0
+        ),
+      };
+      const res = await storeAdminService.updateOrderShipment(orderId, payload);
       if (res.success) {
         await fetchOrders();
         setExpandedOrderId(orderId);
@@ -337,15 +373,29 @@ const StoreOrders = () => {
                         <div className="details-main">
                           <div className="items-card">
                             <h4>Items</h4>
-                            {order.items?.map((item, idx) => (
-                              <div key={idx} className="order-item-row">
+                            {order.items?.map((item, idx) => {
+                              const brand = item.product?.brand || '';
+                              const alreadySold = Array.isArray(item.soldUsns) ? item.soldUsns : [];
+                              const available = Array.isArray(item.product?.availableUsns)
+                                ? item.product.availableUsns
+                                : [];
+                              const selected =
+                                fulfillmentForm.itemSoldUsns?.find((r) => r.itemIndex === idx)?.usns ||
+                                alreadySold;
+                              const showUsn =
+                                isUsnBrand(brand) &&
+                                (alreadySold.length > 0 || available.length > 0);
+                              const locked = alreadySold.length > 0;
+
+                              return (
+                              <div key={idx} className="order-item-row" style={{ flexWrap: 'wrap' }}>
                                 <img
                                   src={item.image || (item.product?.images?.[0]) || '/placeholder.png'}
                                   alt=""
                                   className="item-img"
                                   onError={(e) => e.target.src = 'https://placehold.co/48x48?text=Watch'}
                                 />
-                                <div className="item-info">
+                                <div className="item-info" style={{ flex: 1, minWidth: 0 }}>
                                   <div className="flex items-center gap-2">
                                     <p className="item-name">{item.name || item.product?.title}</p>
                                     {item.product?.slug && (
@@ -360,12 +410,56 @@ const StoreOrders = () => {
                                     )}
                                   </div>
                                   <p className="item-meta">Qty: {item.quantity} • ₹{item.price?.toLocaleString('en-IN')}</p>
+                                  {showUsn && (
+                                    <div style={{ marginTop: 8 }}>
+                                      <p style={{ fontSize: 10, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 4 }}>
+                                        {locked ? 'Sold USN' : 'Select USN (optional)'}
+                                      </p>
+                                      {locked ? (
+                                        <p style={{ fontSize: 12, color: '#334155' }}>{alreadySold.join(', ')}</p>
+                                      ) : (
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                          {available.map((usn) => {
+                                            const checked = selected.some(
+                                              (u) => u.toLowerCase() === usn.toLowerCase()
+                                            );
+                                            return (
+                                              <label
+                                                key={usn}
+                                                style={{
+                                                  display: 'inline-flex',
+                                                  alignItems: 'center',
+                                                  gap: 4,
+                                                  fontSize: 11,
+                                                  border: '1px solid #e2e8f0',
+                                                  borderRadius: 4,
+                                                  padding: '2px 6px',
+                                                  background: checked ? '#eff6ff' : '#fff',
+                                                  cursor: 'pointer',
+                                                }}
+                                              >
+                                                <input
+                                                  type="checkbox"
+                                                  checked={checked}
+                                                  onChange={() =>
+                                                    toggleItemUsn(idx, usn, item.quantity || 1)
+                                                  }
+                                                />
+                                                {usn}
+                                              </label>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
                                 <div className="item-total">
                                   <strong>₹{(item.price * item.quantity).toLocaleString('en-IN')}</strong>
                                 </div>
                               </div>
-                            ))}
+                              );
+                            })}
                           </div>
 
                           <div className="payment-timeline-card sidebar-card" style={{ marginTop: '0' }}>

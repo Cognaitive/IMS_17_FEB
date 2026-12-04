@@ -6,6 +6,10 @@ const Blog = require('../models/Blog');
 const Review = require('../models/Review');
 const StoreQuery = require('../models/StoreQuery');
 const { STAFF_ROLE_MONGO } = require('../utils/staffPermissions');
+const {
+  applyOrderItemSoldUsns,
+  restoreOrderSoldUsns,
+} = require('../services/usnService');
 
 // --- DASHBOARD ---
 exports.getDashboardStats = async (req, res) => {
@@ -42,7 +46,7 @@ exports.getOrders = async (req, res) => {
     // Populate user to get customer details
     const orders = await Order.find()
       .populate('user', 'name email mobile')
-      .populate('items.product', 'title slug')
+      .populate('items.product', 'title slug brand sku availableUsns')
       .sort('-createdAt');
     res.status(200).json({ success: true, data: orders });
   } catch (error) {
@@ -367,7 +371,14 @@ exports.deleteStaff = async (req, res) => {
 exports.updateOrderShipment = async (req, res) => {
   try {
     const { id } = req.params;
-    const { orderStatus, awbCode, courierName, trackingUrl, paymentStatus } = req.body;
+    const {
+      orderStatus,
+      awbCode,
+      courierName,
+      trackingUrl,
+      paymentStatus,
+      itemSoldUsns,
+    } = req.body;
 
     const order = await Order.findById(id);
     if (!order) {
@@ -378,9 +389,12 @@ exports.updateOrderShipment = async (req, res) => {
       order.paymentStatus = paymentStatus;
     }
 
+    const becomingCancelled =
+      orderStatus === 'cancelled' && order.orderStatus !== 'cancelled';
+
     if (orderStatus) {
       // If the status is being updated to cancelled, and it has a Shiprocket ID, trigger cancellation on Shiprocket
-      if (orderStatus === 'cancelled' && order.orderStatus !== 'cancelled' && order.shiprocketOrderId) {
+      if (becomingCancelled && order.shiprocketOrderId) {
         try {
           const shiprocketService = require('../services/shiprocketService');
           await shiprocketService.cancelShiprocketOrder(order.shiprocketOrderId);
@@ -395,6 +409,34 @@ exports.updateOrderShipment = async (req, res) => {
     if (courierName !== undefined) order.courierName = courierName;
     if (trackingUrl !== undefined) order.trackingUrl = trackingUrl;
 
+    // Record which USNs left stock (Longines / Rado / Tissot) when staff selects them.
+    if (!becomingCancelled && Array.isArray(itemSoldUsns) && itemSoldUsns.length > 0) {
+      for (const entry of itemSoldUsns) {
+        const idx = Number(entry?.itemIndex);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= order.items.length) {
+          return res.status(400).json({
+            success: false,
+            message: `Invalid itemIndex in itemSoldUsns: ${entry?.itemIndex}`,
+          });
+        }
+        const result = await applyOrderItemSoldUsns({
+          order,
+          item: order.items[idx],
+          itemIndex: idx,
+          requestedUsns: entry.usns,
+          staff: req.user,
+          source: 'store_order',
+        });
+        if (!result.ok) {
+          return res.status(400).json({ success: false, message: result.message });
+        }
+      }
+    }
+
+    if (becomingCancelled) {
+      await restoreOrderSoldUsns(order);
+    }
+
     await order.save();
 
     // Trigger email notification for status/transit updates
@@ -407,7 +449,15 @@ exports.updateOrderShipment = async (req, res) => {
       }
     }
 
-    res.status(200).json({ success: true, message: "Order shipment updated successfully", data: order });
+    const populated = await Order.findById(order._id)
+      .populate('user', 'name email mobile')
+      .populate('items.product', 'title slug brand sku availableUsns');
+
+    res.status(200).json({
+      success: true,
+      message: "Order shipment updated successfully",
+      data: populated || order,
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

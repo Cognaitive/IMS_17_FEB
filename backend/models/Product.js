@@ -62,6 +62,13 @@ const productSchema = new mongoose.Schema(
       default: 0,
     },
 
+    // Available unique serial numbers (Longines / Rado / Tissot). Optional until USN_MANDATORY.
+    // Prefer length ≈ inventory when USNs are fully backfilled; not hard-enforced yet.
+    availableUsns: {
+      type: [String],
+      default: [],
+    },
+
     price: {
       type: Number,
       default: 0,
@@ -247,6 +254,7 @@ function validateProduct(product) {
     sku: Joi.string().allow("").optional(),
     category: Joi.string().allow("").optional(),
     inventory: Joi.number().optional(),
+    availableUsns: Joi.array().items(Joi.string().allow("")).optional(),
     price: Joi.number().optional(),
     oldPrice: Joi.number().optional(),
     description: Joi.string().allow("").optional(),
