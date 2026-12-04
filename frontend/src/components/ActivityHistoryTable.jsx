@@ -14,7 +14,15 @@ const ActivityHistoryTable = memo(({ logs, onViewDetails }) => {
     }).format(date)
   }
 
-  const getActionBadge = (actionType) => {
+  const getActionBadge = (actionType, metadata) => {
+    if (metadata?.blocked) {
+      return (
+        <span className="action-badge badge-deleted">
+          <span className="badge-icon">⊘</span>
+          Blocked
+        </span>
+      )
+    }
     const config = {
       CREATE: { label: 'Created', className: 'badge-created', icon: '✓' },
       UPDATE: { label: 'Updated', className: 'badge-updated', icon: '✎' },
@@ -70,7 +78,7 @@ const ActivityHistoryTable = memo(({ logs, onViewDetails }) => {
               <td className="table-cell-brand">{getDisplayBrand(log.brand) || '-'}</td>
               <td className="table-cell-sku">{log.sku || '-'}</td>
               <td className="table-cell-action">
-                {getActionBadge(log.actionType)}
+                {getActionBadge(log.actionType, log.metadata)}
               </td>
               <td className="table-cell-admin">
                 <div className="admin-info">

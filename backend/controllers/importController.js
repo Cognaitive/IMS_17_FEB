@@ -11,6 +11,7 @@ const {
   createdAuthorshipFields,
   updatedAuthorshipFields,
 } = require("../utils/listingAuthorship");
+const { gateInventoryWrite } = require("../utils/inventoryAnomaly");
 const { clearBrandsCache } = require("./productController");
 
 // Zero-dependency CSV parser that safely respects quotes, escaped quotes, embedded commas and newlines
@@ -416,6 +417,13 @@ const importCSV = async (req, res) => {
       }
       const denied = staffWriteError(req.user, existing || null, data);
       if (denied) problems.push(denied);
+      if (data.inventory !== undefined) {
+        const mergedForInventory = existing ? { ...existing, ...data } : data;
+        const inventoryGate = gateInventoryWrite(data, mergedForInventory, {});
+        if (!inventoryGate.ok) {
+          problems.push(inventoryGate.payload?.message || inventoryGate.message);
+        }
+      }
       if (problems.length > 0) {
         addError(rowLabel, group.sku, problems.join("; "));
         continue;

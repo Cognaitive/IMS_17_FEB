@@ -13,12 +13,40 @@ const {
   storefrontTitleMongoCondition,
 } = require("../utils/storeEligibility");
 const { gatePublishPriceAnomaly } = require("../utils/publishPriceGate");
+const { gateInventoryWrite } = require("../utils/inventoryAnomaly");
 const { migrateUrlsToDoSpaces, migrateUrlsToDoSpacesInBackground } = require("../utils/doSpacesImageMigrator");
 const { isStaff, canAccessBrand, staffWriteError } = require("../utils/staffPermissions");
 const {
   createdAuthorshipFields,
   updatedAuthorshipFields,
 } = require("../utils/listingAuthorship");
+
+/** Audit rejected inventory writes without applying them. */
+const logBlockedInventoryAttempt = (req, product, gate) => {
+  if (!req?.user?.id || !product?._id || !gate?.anomaly) return;
+  logActivity({
+    actionType: "UPDATE",
+    brand: product.brand || "",
+    sku: product.sku || "",
+    productId: product._id,
+    adminId: req.user.id,
+    adminName: req.user.name || "Unknown",
+    adminEmail: req.user.email || "",
+    metadata: {
+      blocked: true,
+      code: gate.anomaly.code || gate.payload?.code,
+      attemptedInventory: gate.anomaly.inventory,
+      maxAllowed: gate.anomaly.maxAllowed,
+      kind: gate.anomaly.kind,
+    },
+    changes: {
+      inventory: {
+        old: product.inventory,
+        new: gate.anomaly.inventory,
+      },
+    },
+  });
+};
 
 // Keep image sequence deterministic and sync first image as primary.
 const normalizeImageList = (images) => {
@@ -337,8 +365,14 @@ const createProduct = async (req, res) => {
       ...createdAuthorshipFields(req.user),
     };
     delete productData.confirmPriceAnomaly;
+    delete productData.confirmInventoryAnomaly;
 
     applyImageNormalization(productData);
+
+    const inventoryGate = gateInventoryWrite(productData, productData, req.body || {});
+    if (!inventoryGate.ok) {
+      return res.status(inventoryGate.httpStatus).json(inventoryGate.payload);
+    }
 
     // New products stay unpublished until store admin Approves & publishes.
     // Explicit isPublished in body is honored only for owner/admin, and never
@@ -441,6 +475,16 @@ const updateProduct = async (req, res) => {
     // Remove samePriceChecked from updateData (it's not a database field)
     delete updateData.samePriceChecked;
     delete updateData.confirmPriceAnomaly;
+    delete updateData.confirmInventoryAnomaly;
+
+    if (updateData.inventory !== undefined) {
+      const mergedForInventory = { ...currentProduct.toObject(), ...updateData };
+      const inventoryGate = gateInventoryWrite(updateData, mergedForInventory, req.body || {});
+      if (!inventoryGate.ok) {
+        logBlockedInventoryAttempt(req, currentProduct, inventoryGate);
+        return res.status(inventoryGate.httpStatus).json(inventoryGate.payload);
+      }
+    }
 
     const mergedForStore = { ...currentProduct.toObject(), ...updateData };
     // Never auto-promote to live — owner/admin must Approve & publish.
@@ -595,10 +639,23 @@ const patchProduct = async (req, res) => {
 
     // Remove samePriceChecked from updateObj (it's not a database field)
     delete updateObj.samePriceChecked;
+    delete updateObj.confirmInventoryAnomaly;
     Object.assign(updateObj, updatedAuthorshipFields(req.user));
 
     // Create a temporary product object with updates to compare changes & publish status
     const updatedProductData = { ...currentProduct.toObject(), ...updateObj };
+
+    if (updateObj.inventory !== undefined) {
+      const inventoryGate = gateInventoryWrite(updateObj, updatedProductData, {
+        confirmInventoryAnomaly:
+          updates.confirmInventoryAnomaly ?? req.body?.confirmInventoryAnomaly,
+      });
+      if (!inventoryGate.ok) {
+        logBlockedInventoryAttempt(req, currentProduct, inventoryGate);
+        return res.status(inventoryGate.httpStatus).json(inventoryGate.payload);
+      }
+    }
+
     // Never auto-promote to live — owner/admin must Approve & publish.
     if (updateObj.isPublished === true) {
       const blockReason = getPublishBlockReason(updatedProductData);
@@ -720,6 +777,21 @@ const bulkPatchProducts = async (req, res) => {
       const denied = staffWriteError(req.user, product, updateObj);
       if (denied) {
         return res.status(403).json({ message: `${product.sku || product._id}: ${denied}` });
+      }
+    }
+
+    if (updateObj.inventory !== undefined) {
+      for (const product of products) {
+        const merged = { ...product.toObject(), ...updateObj };
+        const inventoryGate = gateInventoryWrite(updateObj, merged, updates || {});
+        if (!inventoryGate.ok) {
+          logBlockedInventoryAttempt(req, product, inventoryGate);
+          const payload = inventoryGate.payload || {};
+          return res.status(inventoryGate.httpStatus).json({
+            ...payload,
+            message: `${product.sku || product._id}: ${payload.message || inventoryGate.message}`,
+          });
+        }
       }
     }
 

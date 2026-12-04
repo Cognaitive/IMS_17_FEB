@@ -517,7 +517,7 @@ const Dashboard = () => {
                 setSelectedIds(new Set())
               } catch (error) {
                 console.error('Bulk update error:', error)
-                alert('Some products failed to update')
+                alert(error.response?.data?.message || 'Some products failed to update')
               }
             }}
             onBulkDelete={async () => {
@@ -543,7 +543,7 @@ const Dashboard = () => {
                 setSelectedIds(new Set())
               } catch (error) {
                 console.error('Bulk category change error:', error)
-                alert('Some products failed to update')
+                alert(error.response?.data?.message || 'Some products failed to update')
               }
             }}
             onBulkExportCSV={handleOpenExport}
@@ -955,7 +955,7 @@ const Dashboard = () => {
                     setSelectedIds(new Set())
                   } catch (error) {
                     console.error('Bulk update error:', error)
-                    alert('Some products failed to update')
+                    alert(error.response?.data?.message || 'Some products failed to update')
                   }
                 }}
                 onBulkDelete={async () => {
@@ -981,7 +981,7 @@ const Dashboard = () => {
                     setSelectedIds(new Set())
                   } catch (error) {
                     console.error('Bulk category change error:', error)
-                    alert('Some products failed to update')
+                    alert(error.response?.data?.message || 'Some products failed to update')
                   }
                 }}
                 onBulkExportCSV={handleOpenExport}

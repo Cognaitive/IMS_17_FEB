@@ -14,7 +14,10 @@ const MobileActivityCard = memo(({ log, onViewDetails }) => {
     }).format(date)
   }
 
-  const getActionConfig = (actionType) => {
+  const getActionConfig = (actionType, metadata) => {
+    if (metadata?.blocked) {
+      return { label: 'Blocked', className: 'action-deleted', icon: '⊘' }
+    }
     const config = {
       CREATE: { label: 'Created', className: 'action-created', icon: '✓' },
       UPDATE: { label: 'Updated', className: 'action-updated', icon: '✎' },
@@ -23,7 +26,7 @@ const MobileActivityCard = memo(({ log, onViewDetails }) => {
     return config[actionType] || { label: actionType, className: 'action-default', icon: '•' }
   }
 
-  const action = getActionConfig(log.actionType)
+  const action = getActionConfig(log.actionType, log.metadata)
 
   return (
     <div className="mobile-activity-card">

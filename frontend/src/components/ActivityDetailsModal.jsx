@@ -17,7 +17,15 @@ const ActivityDetailsModal = memo(({ log, onClose }) => {
     }).format(date)
   }
 
-  const getActionBadge = (actionType) => {
+  const getActionBadge = (actionType, metadata) => {
+    if (metadata?.blocked) {
+      return (
+        <span className="action-badge badge-deleted">
+          <span className="badge-icon">⊘</span>
+          Blocked
+        </span>
+      )
+    }
     const config = {
       CREATE: { label: 'Created', className: 'badge-created', icon: '✓' },
       UPDATE: { label: 'Updated', className: 'badge-updated', icon: '✎' },
@@ -95,7 +103,7 @@ const ActivityDetailsModal = memo(({ log, onClose }) => {
             </div>
             <div className="detail-row">
               <span className="detail-label">Action:</span>
-              <span className="detail-value">{getActionBadge(log.actionType)}</span>
+              <span className="detail-value">{getActionBadge(log.actionType, log.metadata)}</span>
             </div>
             <div className="detail-row">
               <span className="detail-label">Admin Name:</span>
@@ -111,10 +119,27 @@ const ActivityDetailsModal = memo(({ log, onClose }) => {
             </div>
           </div>
 
+          {log.metadata?.blocked && (
+            <div className="detail-section">
+              <div className="detail-row">
+                <span className="detail-label">Blocked:</span>
+                <span className="detail-value">
+                  Inventory write rejected
+                  {log.metadata.maxAllowed != null
+                    ? ` (max allowed ${log.metadata.maxAllowed})`
+                    : ''}
+                  {log.metadata.kind ? ` — ${log.metadata.kind}` : ''}
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* Changes Diff Section */}
           {log.changes && Object.keys(log.changes).length > 0 && (
             <div className="changes-section">
-              <h3 className="changes-title">Changes Made</h3>
+              <h3 className="changes-title">
+                {log.metadata?.blocked ? 'Attempted Changes (not applied)' : 'Changes Made'}
+              </h3>
               <div className="changes-list">
                 {Object.entries(log.changes).map(([field, change]) => (
                   <div key={field} className="change-item">
