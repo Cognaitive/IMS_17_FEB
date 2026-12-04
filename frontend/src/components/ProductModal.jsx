@@ -23,6 +23,7 @@ import {
   saveCustomOption,
 } from '../constants/productOptions'
 import { useMemo } from 'react'
+import { saveWithInventoryGuard } from '../utils/saveWithInventoryGuard'
 import './ProductModal.css'
 
 const ProductModal = ({
@@ -425,7 +426,10 @@ const ProductModal = ({
           availableUsns: usnsPayload,
         }
         if (!isUsnBrand(formData.brand)) delete createData.availableUsns
-        await createMutation.mutateAsync(createData)
+        await saveWithInventoryGuard(
+          (data) => createMutation.mutateAsync(data),
+          createData
+        )
         // Optimistic: Close modal immediately, React Query handles cache update
         onClose()
       } else if (mode === 'edit') {
@@ -448,14 +452,18 @@ const ProductModal = ({
         if (!isUsnBrand(displayProduct?.brand || formData.brand)) {
           delete payload.availableUsns
         }
-        await patchMutation.mutateAsync({
-          id: product._id,
-          data: payload
-        })
+        await saveWithInventoryGuard(
+          (data) => patchMutation.mutateAsync({ id: product._id, data }),
+          payload
+        )
         // Optimistic: Close modal immediately, UI already updated
         onClose()
       }
     } catch (error) {
+      if (error?.cancelled) {
+        setError('')
+        return
+      }
       setError(error.response?.data?.message || error.message || 'Failed to save product')
       // Don't close on error - let user retry
     }

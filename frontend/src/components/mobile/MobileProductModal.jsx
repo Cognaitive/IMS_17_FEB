@@ -23,6 +23,7 @@ import {
   saveCustomOption,
 } from '../../constants/productOptions'
 import { useMemo } from 'react'
+import { saveWithInventoryGuard } from '../../utils/saveWithInventoryGuard'
 import './MobileProductModal.css'
 
 const MobileProductModal = ({
@@ -408,7 +409,10 @@ const MobileProductModal = ({
           availableUsns: usnsPayload,
         }
         if (!isUsnBrand(formData.brand)) delete createData.availableUsns
-        await createMutation.mutateAsync(createData)
+        await saveWithInventoryGuard(
+          (data) => createMutation.mutateAsync(data),
+          createData
+        )
         onClose()
       } else if (mode === 'edit') {
         // Use ref so we always send user's last reorder (formData.images can be overwritten by sync effect).
@@ -433,13 +437,17 @@ const MobileProductModal = ({
           delete payload.availableUsns
         }
 
-        await patchMutation.mutateAsync({
-          id: product._id,
-          data: payload
-        })
+        await saveWithInventoryGuard(
+          (data) => patchMutation.mutateAsync({ id: product._id, data }),
+          payload
+        )
         onClose()
       }
     } catch (error) {
+      if (error?.cancelled) {
+        setError('')
+        return
+      }
       setError(error.response?.data?.message || error.message || 'Failed to save product')
     }
   }
