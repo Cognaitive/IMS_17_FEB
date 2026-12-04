@@ -11,18 +11,24 @@ const {
 } = require("../utils/inventoryAnomaly");
 
 describe("inventory anomaly detection", () => {
-  it("allows normal retail quantities", () => {
+  it("allows normal retail quantities including mid stock 21–50", () => {
     assert.equal(detectInventoryAnomaly(0), null);
     assert.equal(detectInventoryAnomaly(1), null);
     assert.equal(detectInventoryAnomaly(14), null);
+    assert.equal(detectInventoryAnomaly(21), null);
+    assert.equal(detectInventoryAnomaly(24), null);
+    assert.equal(detectInventoryAnomaly(40), null);
     assert.equal(detectInventoryAnomaly(SOFT_MAX), null);
+    assert.equal(SOFT_MAX, 50);
   });
 
-  it("soft-flags unusual but possible quantities", () => {
+  it("soft-flags unusual but possible quantities (51–100)", () => {
     const a = detectInventoryAnomaly(SOFT_MAX + 1);
     assert.equal(a.level, "soft");
     assert.equal(a.code, CODE_CONFIRM);
     assert.equal(a.kind, "too_high");
+    assert.match(a.message, /confirm/i);
+    assert.doesNotMatch(a.message, /max allowed/i);
   });
 
   it("hard-blocks absurd quantities including price paste 20495", () => {

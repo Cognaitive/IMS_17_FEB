@@ -122,12 +122,31 @@ const ActivityDetailsModal = memo(({ log, onClose }) => {
           {log.metadata?.blocked && (
             <div className="detail-section">
               <div className="detail-row">
-                <span className="detail-label">Blocked:</span>
+                <span className="detail-label">
+                  {log.metadata.code === 'INVENTORY_ANOMALY_CONFIRM' ||
+                  log.metadata.requiresConfirmation ||
+                  log.metadata.level === 'soft'
+                    ? 'Needs confirmation:'
+                    : 'Blocked:'}
+                </span>
                 <span className="detail-value">
-                  Inventory write rejected
-                  {log.metadata.maxAllowed != null
-                    ? ` (max allowed ${log.metadata.maxAllowed})`
-                    : ''}
+                  {log.metadata.code === 'INVENTORY_ANOMALY_CONFIRM' ||
+                  log.metadata.requiresConfirmation ||
+                  log.metadata.level === 'soft'
+                    ? `Inventory needs confirmation before save${
+                        log.metadata.softMax != null
+                          ? ` (soft check above ${log.metadata.softMax}`
+                          : ' (unusually high for a single SKU'
+                      }${
+                        log.metadata.maxAllowed != null
+                          ? `; hard block above ${log.metadata.maxAllowed})`
+                          : ')'
+                      }`
+                    : `Inventory write rejected${
+                        log.metadata.maxAllowed != null
+                          ? ` (max allowed ${log.metadata.maxAllowed})`
+                          : ''
+                      }`}
                   {log.metadata.kind ? ` — ${log.metadata.kind}` : ''}
                 </span>
               </div>

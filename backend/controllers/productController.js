@@ -39,6 +39,9 @@ const logBlockedInventoryAttempt = (req, product, gate) => {
       code: gate.anomaly.code || gate.payload?.code,
       attemptedInventory: gate.anomaly.inventory,
       maxAllowed: gate.anomaly.maxAllowed,
+      softMax: gate.anomaly.softMax,
+      level: gate.anomaly.level,
+      requiresConfirmation: gate.anomaly.level === "soft",
       kind: gate.anomaly.kind,
     },
     changes: {

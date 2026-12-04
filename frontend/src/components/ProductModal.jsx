@@ -460,10 +460,7 @@ const ProductModal = ({
         onClose()
       }
     } catch (error) {
-      if (error?.cancelled) {
-        setError('')
-        return
-      }
+      if (error?.cancelled) return
       setError(error.response?.data?.message || error.message || 'Failed to save product')
       // Don't close on error - let user retry
     }

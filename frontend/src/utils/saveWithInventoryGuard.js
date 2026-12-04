@@ -1,5 +1,5 @@
 /**
- * Retry product create/patch when API soft-flags high inventory (21–100).
+ * Retry product create/patch when API soft-flags high inventory (51–100).
  * Hard blocks (e.g. 20495) still throw with a clear message.
  */
 
@@ -16,7 +16,7 @@ export async function saveWithInventoryGuard(saveFn, payload) {
 
     const message =
       data?.message ||
-      'Inventory looks unusually high for a single watch SKU. Continue anyway?'
+      'Inventory looks unusually high for a single watch SKU. Confirm if this is intentional?'
     if (!window.confirm(message)) {
       const cancelled = new Error(message)
       cancelled.cancelled = true

@@ -1,15 +1,15 @@
 /**
  * Inventory anomaly detection for retail watch SKUs.
  *
- * Typical per-SKU stock here is 0–14. Accidental price→inventory pastes
+ * Typical per-SKU stock is often 0–40. Accidental price→inventory pastes
  * (e.g. 20495) must never land in Mongo.
  *
  * Levels:
- *   - soft  → staff must confirmInventoryAnomaly (unusual but possible)
- *   - hard  → always reject
+ *   - soft (51–100) → staff must confirmInventoryAnomaly
+ *   - hard (>100 or price-paste / invalid) → always reject
  */
 
-const SOFT_MAX = 20;
+const SOFT_MAX = 50;
 const HARD_MAX = 100;
 
 const CODE_CONFIRM = "INVENTORY_ANOMALY_CONFIRM";
@@ -96,7 +96,7 @@ function detectInventoryAnomaly(inventory, context = {}) {
       maxAllowed: HARD_MAX,
       softMax: SOFT_MAX,
       kind: "too_high",
-      message: `Inventory ${qty} is unusually high for a single watch SKU (typical max ~${SOFT_MAX}). Confirm to continue, or max hard-block is ${HARD_MAX}`,
+      message: `Inventory ${qty} is unusually high for a single watch SKU (typical stock is up to ~${SOFT_MAX}). Confirm if this is intentional.`,
     };
   }
 

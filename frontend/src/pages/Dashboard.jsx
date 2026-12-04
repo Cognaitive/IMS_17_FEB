@@ -27,6 +27,7 @@ import {
   reportProductMismatch,
 } from '../services/productService'
 import MismatchReportModal from '../components/MismatchReportModal'
+import { saveWithInventoryGuard } from '../utils/saveWithInventoryGuard'
 import {
   approvePublishWithPriceGuard,
   confirmApproveGoLive,
@@ -510,12 +511,17 @@ const Dashboard = () => {
             products={products}
             onBulkEdit={async (updates) => {
               try {
-                await patchProductsBulkMutation.mutateAsync({
-                  ids: Array.from(selectedIds),
-                  data: updates
-                })
+                await saveWithInventoryGuard(
+                  (data) =>
+                    patchProductsBulkMutation.mutateAsync({
+                      ids: Array.from(selectedIds),
+                      data,
+                    }),
+                  updates
+                )
                 setSelectedIds(new Set())
               } catch (error) {
+                if (error?.cancelled) return
                 console.error('Bulk update error:', error)
                 alert(error.response?.data?.message || 'Some products failed to update')
               }
@@ -948,12 +954,17 @@ const Dashboard = () => {
                 products={products}
                 onBulkEdit={async (updates) => {
                   try {
-                    await patchProductsBulkMutation.mutateAsync({
-                      ids: Array.from(selectedIds),
-                      data: updates
-                    })
+                    await saveWithInventoryGuard(
+                      (data) =>
+                        patchProductsBulkMutation.mutateAsync({
+                          ids: Array.from(selectedIds),
+                          data,
+                        }),
+                      updates
+                    )
                     setSelectedIds(new Set())
                   } catch (error) {
+                    if (error?.cancelled) return
                     console.error('Bulk update error:', error)
                     alert(error.response?.data?.message || 'Some products failed to update')
                   }
