@@ -9,8 +9,11 @@ export async function saveWithInventoryGuard(saveFn, payload) {
   } catch (err) {
     const data = err.response?.data
     const code = data?.code
+    // Match inventory codes only — brand↔SKU soft confirms use a separate guard.
     const needsConfirm =
-      code === 'INVENTORY_ANOMALY_CONFIRM' || data?.data?.requiresConfirmation
+      code === 'INVENTORY_ANOMALY_CONFIRM' ||
+      (data?.data?.requiresConfirmation &&
+        (code == null || String(code).startsWith('INVENTORY_')))
 
     if (!needsConfirm) throw err
 

@@ -14,6 +14,7 @@ const {
 } = require("../utils/storeEligibility");
 const { gatePublishPriceAnomaly } = require("../utils/publishPriceGate");
 const { gateInventoryWrite } = require("../utils/inventoryAnomaly");
+const { gateBrandSkuWrite } = require("../utils/brandSkuAnomaly");
 const { sanitizeProductUsns } = require("../utils/usn");
 const { migrateUrlsToDoSpaces, migrateUrlsToDoSpacesInBackground } = require("../utils/doSpacesImageMigrator");
 const { isStaff, canAccessBrand, staffWriteError } = require("../utils/staffPermissions");
@@ -48,6 +49,45 @@ const logBlockedInventoryAttempt = (req, product, gate) => {
       inventory: {
         old: product.inventory,
         new: gate.anomaly.inventory,
+      },
+    },
+  });
+};
+
+/** Audit rejected brand↔SKU mismatch writes without applying them. */
+const logBlockedBrandSkuAttempt = (req, product, gate, attempted = {}) => {
+  if (!req?.user?.id || !gate?.anomaly) return;
+  const productId = product?._id || attempted.productId;
+  if (!productId) return;
+  const selectedBrand =
+    attempted.brand !== undefined ? attempted.brand : product?.brand || "";
+  const sku = attempted.sku !== undefined ? attempted.sku : product?.sku || "";
+  logActivity({
+    actionType: product?._id ? "UPDATE" : "CREATE",
+    brand: selectedBrand || gate.anomaly.selectedBrand || "",
+    sku: sku || gate.anomaly.sku || "",
+    productId,
+    adminId: req.user.id,
+    adminName: req.user.name || "Unknown",
+    adminEmail: req.user.email || "",
+    metadata: {
+      blocked: true,
+      code: gate.anomaly.code || gate.payload?.code,
+      level: gate.anomaly.level,
+      requiresConfirmation: true,
+      kind: gate.anomaly.kind,
+      inferredBrand: gate.anomaly.inferredBrand,
+      selectedBrand: gate.anomaly.selectedBrand,
+      createAttempt: !product?._id,
+    },
+    changes: {
+      brand: {
+        old: product?.brand ?? null,
+        new: selectedBrand,
+      },
+      sku: {
+        old: product?.sku ?? null,
+        new: sku,
       },
     },
   });
@@ -371,12 +411,33 @@ const createProduct = async (req, res) => {
     };
     delete productData.confirmPriceAnomaly;
     delete productData.confirmInventoryAnomaly;
+    delete productData.confirmBrandSkuAnomaly;
 
     applyImageNormalization(productData);
 
     const usnGate = sanitizeProductUsns(productData, productData.brand);
     if (!usnGate.ok) {
       return res.status(400).json({ success: false, message: usnGate.message });
+    }
+
+    const brandSkuGate = gateBrandSkuWrite(productData, productData, req.body || {});
+    if (!brandSkuGate.ok) {
+      const existingBySku = productData.sku
+        ? await Product.findOne({ sku: new RegExp(`^${String(productData.sku).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") })
+            .select("_id brand sku")
+            .lean()
+        : null;
+      logBlockedBrandSkuAttempt(
+        req,
+        existingBySku,
+        brandSkuGate,
+        {
+          brand: productData.brand,
+          sku: productData.sku,
+          productId: existingBySku?._id || new mongoose.Types.ObjectId(),
+        }
+      );
+      return res.status(brandSkuGate.httpStatus).json(brandSkuGate.payload);
     }
 
     const inventoryGate = gateInventoryWrite(productData, productData, req.body || {});
@@ -486,6 +547,17 @@ const updateProduct = async (req, res) => {
     delete updateData.samePriceChecked;
     delete updateData.confirmPriceAnomaly;
     delete updateData.confirmInventoryAnomaly;
+    delete updateData.confirmBrandSkuAnomaly;
+
+    const mergedForBrandSku = { ...currentProduct.toObject(), ...updateData };
+    const brandSkuGate = gateBrandSkuWrite(updateData, mergedForBrandSku, req.body || {});
+    if (!brandSkuGate.ok) {
+      logBlockedBrandSkuAttempt(req, currentProduct, brandSkuGate, {
+        brand: mergedForBrandSku.brand,
+        sku: mergedForBrandSku.sku,
+      });
+      return res.status(brandSkuGate.httpStatus).json(brandSkuGate.payload);
+    }
 
     if (updateData.inventory !== undefined) {
       const mergedForInventory = { ...currentProduct.toObject(), ...updateData };
@@ -664,10 +736,23 @@ const patchProduct = async (req, res) => {
     // Remove samePriceChecked from updateObj (it's not a database field)
     delete updateObj.samePriceChecked;
     delete updateObj.confirmInventoryAnomaly;
+    delete updateObj.confirmBrandSkuAnomaly;
     Object.assign(updateObj, updatedAuthorshipFields(req.user));
 
     // Create a temporary product object with updates to compare changes & publish status
     const updatedProductData = { ...currentProduct.toObject(), ...updateObj };
+
+    const brandSkuGate = gateBrandSkuWrite(updateObj, updatedProductData, {
+      confirmBrandSkuAnomaly:
+        updates.confirmBrandSkuAnomaly ?? req.body?.confirmBrandSkuAnomaly,
+    });
+    if (!brandSkuGate.ok) {
+      logBlockedBrandSkuAttempt(req, currentProduct, brandSkuGate, {
+        brand: updatedProductData.brand,
+        sku: updatedProductData.sku,
+      });
+      return res.status(brandSkuGate.httpStatus).json(brandSkuGate.payload);
+    }
 
     if (updateObj.inventory !== undefined) {
       const inventoryGate = gateInventoryWrite(updateObj, updatedProductData, {
@@ -801,6 +886,24 @@ const bulkPatchProducts = async (req, res) => {
       const denied = staffWriteError(req.user, product, updateObj);
       if (denied) {
         return res.status(403).json({ message: `${product.sku || product._id}: ${denied}` });
+      }
+    }
+
+    if (updateObj.brand !== undefined || updateObj.sku !== undefined) {
+      for (const product of products) {
+        const merged = { ...product.toObject(), ...updateObj };
+        const brandSkuGate = gateBrandSkuWrite(updateObj, merged, updates || {});
+        if (!brandSkuGate.ok) {
+          logBlockedBrandSkuAttempt(req, product, brandSkuGate, {
+            brand: merged.brand,
+            sku: merged.sku,
+          });
+          const payload = brandSkuGate.payload || {};
+          return res.status(brandSkuGate.httpStatus).json({
+            ...payload,
+            message: `${product.sku || product._id}: ${payload.message || brandSkuGate.message}`,
+          });
+        }
       }
     }
 

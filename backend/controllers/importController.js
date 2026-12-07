@@ -12,6 +12,7 @@ const {
   updatedAuthorshipFields,
 } = require("../utils/listingAuthorship");
 const { gateInventoryWrite } = require("../utils/inventoryAnomaly");
+const { gateBrandSkuWrite } = require("../utils/brandSkuAnomaly");
 const { clearBrandsCache } = require("./productController");
 
 // Zero-dependency CSV parser that safely respects quotes, escaped quotes, embedded commas and newlines
@@ -417,6 +418,21 @@ const importCSV = async (req, res) => {
       }
       const denied = staffWriteError(req.user, existing || null, data);
       if (denied) problems.push(denied);
+      {
+        const mergedForBrandSku = existing ? { ...existing, ...data } : data;
+        // Import has no soft-confirm UI — treat brand↔SKU mismatch as a row error.
+        const brandSkuGate = gateBrandSkuWrite(
+          {
+            ...(data.brand !== undefined ? { brand: data.brand } : {}),
+            ...(data.sku !== undefined ? { sku: data.sku } : !existing ? { sku: group.sku } : {}),
+          },
+          { ...mergedForBrandSku, sku: mergedForBrandSku.sku || group.sku },
+          {}
+        );
+        if (!brandSkuGate.ok) {
+          problems.push(brandSkuGate.payload?.message || brandSkuGate.message);
+        }
+      }
       if (data.inventory !== undefined) {
         const mergedForInventory = existing ? { ...existing, ...data } : data;
         const inventoryGate = gateInventoryWrite(data, mergedForInventory, {});

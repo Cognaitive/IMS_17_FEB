@@ -123,31 +123,46 @@ const ActivityDetailsModal = memo(({ log, onClose }) => {
             <div className="detail-section">
               <div className="detail-row">
                 <span className="detail-label">
-                  {log.metadata.code === 'INVENTORY_ANOMALY_CONFIRM' ||
-                  log.metadata.requiresConfirmation ||
-                  log.metadata.level === 'soft'
-                    ? 'Needs confirmation:'
-                    : 'Blocked:'}
+                  {log.metadata.code === 'BRAND_SKU_ANOMALY_CONFIRM' ||
+                  log.metadata.kind === 'brand_sku_mismatch'
+                    ? log.metadata.requiresConfirmation || log.metadata.level === 'soft'
+                      ? 'Needs confirmation:'
+                      : 'Blocked:'
+                    : log.metadata.code === 'INVENTORY_ANOMALY_CONFIRM' ||
+                        log.metadata.requiresConfirmation ||
+                        log.metadata.level === 'soft'
+                      ? 'Needs confirmation:'
+                      : 'Blocked:'}
                 </span>
                 <span className="detail-value">
-                  {log.metadata.code === 'INVENTORY_ANOMALY_CONFIRM' ||
-                  log.metadata.requiresConfirmation ||
-                  log.metadata.level === 'soft'
-                    ? `Inventory needs confirmation before save${
-                        log.metadata.softMax != null
-                          ? ` (soft check above ${log.metadata.softMax}`
-                          : ' (unusually high for a single SKU'
-                      }${
-                        log.metadata.maxAllowed != null
-                          ? `; hard block above ${log.metadata.maxAllowed})`
-                          : ')'
-                      }`
-                    : `Inventory write rejected${
-                        log.metadata.maxAllowed != null
-                          ? ` (max allowed ${log.metadata.maxAllowed})`
+                  {log.metadata.code === 'BRAND_SKU_ANOMALY_CONFIRM' ||
+                  log.metadata.kind === 'brand_sku_mismatch'
+                    ? `Brand/SKU mismatch${
+                        log.metadata.inferredBrand && log.metadata.selectedBrand
+                          ? ` — SKU looks like ${log.metadata.inferredBrand}, not ${log.metadata.selectedBrand}`
                           : ''
-                      }`}
-                  {log.metadata.kind ? ` — ${log.metadata.kind}` : ''}
+                      }`
+                    : log.metadata.code === 'INVENTORY_ANOMALY_CONFIRM' ||
+                        log.metadata.requiresConfirmation ||
+                        log.metadata.level === 'soft'
+                      ? `Inventory needs confirmation before save${
+                          log.metadata.softMax != null
+                            ? ` (soft check above ${log.metadata.softMax}`
+                            : ' (unusually high for a single SKU'
+                        }${
+                          log.metadata.maxAllowed != null
+                            ? `; hard block above ${log.metadata.maxAllowed})`
+                            : ')'
+                        }`
+                      : `Inventory write rejected${
+                          log.metadata.maxAllowed != null
+                            ? ` (max allowed ${log.metadata.maxAllowed})`
+                            : ''
+                        }`}
+                  {log.metadata.kind &&
+                  log.metadata.kind !== 'brand_sku_mismatch'
+                    ? ` — ${log.metadata.kind}`
+                    : ''}
                 </span>
               </div>
             </div>

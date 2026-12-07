@@ -24,6 +24,7 @@ import {
 } from '../../constants/productOptions'
 import { useMemo } from 'react'
 import { saveWithInventoryGuard } from '../../utils/saveWithInventoryGuard'
+import { saveWithBrandSkuGuard } from '../../utils/saveWithBrandSkuGuard'
 import './MobileProductModal.css'
 
 const MobileProductModal = ({
@@ -409,8 +410,12 @@ const MobileProductModal = ({
           availableUsns: usnsPayload,
         }
         if (!isUsnBrand(formData.brand)) delete createData.availableUsns
-        await saveWithInventoryGuard(
-          (data) => createMutation.mutateAsync(data),
+        await saveWithBrandSkuGuard(
+          (data) =>
+            saveWithInventoryGuard(
+              (inner) => createMutation.mutateAsync(inner),
+              data
+            ),
           createData
         )
         onClose()
@@ -437,8 +442,13 @@ const MobileProductModal = ({
           delete payload.availableUsns
         }
 
-        await saveWithInventoryGuard(
-          (data) => patchMutation.mutateAsync({ id: product._id, data }),
+        await saveWithBrandSkuGuard(
+          (data) =>
+            saveWithInventoryGuard(
+              (inner) =>
+                patchMutation.mutateAsync({ id: product._id, data: inner }),
+              data
+            ),
           payload
         )
         onClose()

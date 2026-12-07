@@ -28,6 +28,7 @@ import {
 } from '../services/productService'
 import MismatchReportModal from '../components/MismatchReportModal'
 import { saveWithInventoryGuard } from '../utils/saveWithInventoryGuard'
+import { saveWithBrandSkuGuard } from '../utils/saveWithBrandSkuGuard'
 import {
   approvePublishWithPriceGuard,
   confirmApproveGoLive,
@@ -511,12 +512,16 @@ const Dashboard = () => {
             products={products}
             onBulkEdit={async (updates) => {
               try {
-                await saveWithInventoryGuard(
+                await saveWithBrandSkuGuard(
                   (data) =>
-                    patchProductsBulkMutation.mutateAsync({
-                      ids: Array.from(selectedIds),
-                      data,
-                    }),
+                    saveWithInventoryGuard(
+                      (inner) =>
+                        patchProductsBulkMutation.mutateAsync({
+                          ids: Array.from(selectedIds),
+                          data: inner,
+                        }),
+                      data
+                    ),
                   updates
                 )
                 setSelectedIds(new Set())
@@ -954,12 +959,16 @@ const Dashboard = () => {
                 products={products}
                 onBulkEdit={async (updates) => {
                   try {
-                    await saveWithInventoryGuard(
+                    await saveWithBrandSkuGuard(
                       (data) =>
-                        patchProductsBulkMutation.mutateAsync({
-                          ids: Array.from(selectedIds),
-                          data,
-                        }),
+                        saveWithInventoryGuard(
+                          (inner) =>
+                            patchProductsBulkMutation.mutateAsync({
+                              ids: Array.from(selectedIds),
+                              data: inner,
+                            }),
+                          data
+                        ),
                       updates
                     )
                     setSelectedIds(new Set())

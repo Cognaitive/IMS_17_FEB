@@ -24,6 +24,7 @@ import {
 } from '../constants/productOptions'
 import { useMemo } from 'react'
 import { saveWithInventoryGuard } from '../utils/saveWithInventoryGuard'
+import { saveWithBrandSkuGuard } from '../utils/saveWithBrandSkuGuard'
 import './ProductModal.css'
 
 const ProductModal = ({
@@ -426,8 +427,12 @@ const ProductModal = ({
           availableUsns: usnsPayload,
         }
         if (!isUsnBrand(formData.brand)) delete createData.availableUsns
-        await saveWithInventoryGuard(
-          (data) => createMutation.mutateAsync(data),
+        await saveWithBrandSkuGuard(
+          (data) =>
+            saveWithInventoryGuard(
+              (inner) => createMutation.mutateAsync(inner),
+              data
+            ),
           createData
         )
         // Optimistic: Close modal immediately, React Query handles cache update
@@ -452,8 +457,13 @@ const ProductModal = ({
         if (!isUsnBrand(displayProduct?.brand || formData.brand)) {
           delete payload.availableUsns
         }
-        await saveWithInventoryGuard(
-          (data) => patchMutation.mutateAsync({ id: product._id, data }),
+        await saveWithBrandSkuGuard(
+          (data) =>
+            saveWithInventoryGuard(
+              (inner) =>
+                patchMutation.mutateAsync({ id: product._id, data: inner }),
+              data
+            ),
           payload
         )
         // Optimistic: Close modal immediately, UI already updated
