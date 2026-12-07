@@ -209,6 +209,10 @@ function featuresToMap(data) {
   return map;
 }
 
+/** Fashion / Fossil-group compact refs seen on Collective (MK4820, MK4817SET, AX…, NY…). */
+const FASHION_SKU_RE =
+  /\b((?:MK|MKO|AX|AR|GW|GB|TW|TH|ES|BQ|FS|ME|CE|NY)[A-Z0-9]{3,})\b/i;
+
 function skuFromNameOrLink(data, fallback) {
   const link = String(data?.LinkRewrite || "");
   const mLink = link.match(/-(l\d{8,})$/i);
@@ -216,7 +220,25 @@ function skuFromNameOrLink(data, fallback) {
   const name = String(data?.Name || data?.MetaTitle || "");
   const mName = name.match(/\b(L\d(?:\.\d+){3,})\b/i);
   if (mName) return compactSku(mName[1]);
+  // Prefer model token from link rewrite / name / StyleCode — never silently
+  // fall back to the *requested* SKU (that hid MK7628→MK7682 mismatches).
+  const style = String(data?.StyleCode || "");
+  const hay = `${link} ${name} ${style}`;
+  const fashion = hay.match(FASHION_SKU_RE);
+  if (fashion) return compactSku(fashion[1]);
   return compactSku(fallback);
+}
+
+/** True when page model matches requested SKU (gift-set SET suffix allowed). */
+function pageSkuMatchesRequested(pageSku, requested) {
+  const page = compactSku(pageSku);
+  const want = compactSku(requested);
+  if (!want) return true;
+  if (!page) return false;
+  if (page === want) return true;
+  if (page.startsWith(want) && /SET$/i.test(page)) return true;
+  if (want.startsWith(page) && /SET$/i.test(want)) return true;
+  return false;
 }
 
 function pdpUrlFromDoc(doc) {
@@ -547,11 +569,24 @@ async function enrichFromCollective(sku, options = {}) {
   const product = mapCollectiveProduct(html, sku, sourceUrl);
   product.fetchMode = "live";
 
-  const compact = product.sku;
+  const compact = compactSku(sku);
+  const pageSku = compactSku(product.officialSku);
+  // Hard gate: reject near-SKU Collective hits (MK7628 served for MK7682, etc.)
+  if (pageSku && !pageSkuMatchesRequested(pageSku, compact)) {
+    return {
+      status: "not_found",
+      sku: compact,
+      brand: product.brand || options.brandHint || "Longines",
+      source: SOURCE_ID,
+      reason: `thecollective: SKU mismatch (wanted ${compact}, page ${pageSku})`,
+      sourceUrl,
+      scrapedAt: new Date().toISOString(),
+    };
+  }
   const hay = `${product.officialSku} ${product.title} ${html}`
     .toUpperCase()
     .replace(/[.\-_\s]/g, "");
-  if (compact && !hay.includes(compact)) {
+  if (compact && !hay.includes(compact) && !pageSkuMatchesRequested(pageSku, compact)) {
     return {
       status: "not_found",
       sku: compact,
@@ -562,6 +597,8 @@ async function enrichFromCollective(sku, options = {}) {
       scrapedAt: new Date().toISOString(),
     };
   }
+  // Keep IMS compact SKU; preserve page model on officialSku
+  product.sku = compact || product.sku;
   return product;
 }
 
@@ -570,6 +607,8 @@ module.exports = {
   IMAGE_ORIGIN,
   SOURCE_ID,
   compactSku,
+  skuFromNameOrLink,
+  pageSkuMatchesRequested,
   normalizeCollectiveUrl,
   looksLikeCollectivePdp,
   extractProductDetails,
