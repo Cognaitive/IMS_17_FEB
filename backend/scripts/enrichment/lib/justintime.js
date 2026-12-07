@@ -58,6 +58,8 @@ const REF_URLS = {
     "https://justintime.in/products/armani-exchange-lola-women-quartz-silver-dial-analog-stainless-steel-watch-ax5573",
   AX5583:
     "https://justintime.in/products/armani-exchange-women-quartz-silver-dial-analog-stainless-steel-watch-ax5583",
+  GW1061G2:
+    "https://justintime.in/products/guess-men-quartz-blue-dial-multi-function-stainless-steel-watch-gw1061g2",
 };
 
 function compactSku(raw) {

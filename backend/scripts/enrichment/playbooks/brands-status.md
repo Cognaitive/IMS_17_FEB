@@ -7,7 +7,7 @@ Unpublished counts from Mongo (`isPublished` false/missing), Nov 2025. Exclude a
 | Brand | Unpublished | Official site | Pipeline | Notes |
 |-------|-------------|---------------|----------|-------|
 | Casio | 177 | casio.com / casiostore.bhawar.com | **Added** (fixture-first) | IMS uses India codes; CF/Akamai blocks live |
-| Guess | 87 | guess.com / guesswatches.com | Deferred | Catalog gaps; India storefront not reliable for all W/GW SKUs |
+| Guess | 87 | **guesswatches.com** (Shopify) + JIT / Tata Cliq Luxury | **Started** | Proof `GW1061G2` via official `.json`; REF JIT + Tata; cert hygiene on extract/merge/apply; Get details wired |
 | DW | 84 | danielwellington.com | Deferred | CF challenge; many IMS `DW0DG*` codes not on global catalog |
 | Alba | 27 need-details → **21 ok / 6 fail** | **alba-watches.co.in** (Shopify) + Collective / Tata / JIT / TGT / Ethos | **Need-recover done** | Proof `AL4817X1` via `.json`; sources alba-in / JIT / TGT; fails `AL4459X1`, `AF3F17X1`, `ASPE29X1`, `AS9571X1`, `AH7AU6X1`, `AI4537X1`; batch `output/alba-need-recover/`; Get details wired (Hostinger/DO deploy for live button) |
 | Just Cavalli | 58 | — | Deferred | No reliable official watch e-com |
@@ -33,7 +33,7 @@ Unpublished counts from Mongo (`isPublished` false/missing), Nov 2025. Exclude a
 
 ## Get details brands now supported
 
-Balmain, Titan, Timex, **Tissot**, **Fossil**, **Casio**, **Seiko**, **Longines**, **Rado**, **Emporio Armani**, **Armani Exchange**, **Earnshaw**, **Alexandre Christie**, **Michael Kors**, **Phillip Plein**, **Victorinox**, **Alba**, **DKNY**
+Balmain, Titan, Timex, **Tissot**, **Fossil**, **Casio**, **Seiko**, **Longines**, **Rado**, **Emporio Armani**, **Armani Exchange**, **Earnshaw**, **Alexandre Christie**, **Michael Kors**, **Phillip Plein**, **Victorinox**, **Alba**, **DKNY**, **Guess**
 
 ## India retailer miss-recovery
 

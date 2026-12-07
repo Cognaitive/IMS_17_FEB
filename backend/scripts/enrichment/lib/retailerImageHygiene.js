@@ -21,14 +21,14 @@ const crypto = require("crypto");
 
 /** Certificate / retailer authenticity slides — URL, path, or alt text */
 const RETAILER_BRANDING_IMAGE_RE =
-  /certificate|authenticity|guaranteed[_-]?authentic|authorised[_-]?seller|authorized[_-]?seller|just[_-]?in[_-]?time|justintime\.in|[_-]jit[_-]|fossil_certificate|timex_certificate|casio_certificate|alba_certificate|dkny[_-]?certificate|philip[-_]?plein_certificate|emporio[-_]?armani_certificate|certificate_of_authenticity|100%[_-]?genuine|genuine[_-]?product|titan[_-]?trust|buy[_-]?with[_-]?titan|secure[_-]?payment|helios[_-]?(?:logo|badge|trust)|trust[_-]?badge/i;
+  /certificate|authenticity|guaranteed[_-]?authentic|authorised[_-]?seller|authorized[_-]?seller|just[_-]?in[_-]?time|justintime\.in|[_-]jit[_-]|fossil_certificate|timex_certificate|casio_certificate|alba_certificate|dkny[_-]?certificate|guess[_-]?certificate|philip[-_]?plein_certificate|emporio[-_]?armani_certificate|certificate_of_authenticity|100%[_-]?genuine|genuine[_-]?product|titan[_-]?trust|buy[_-]?with[_-]?titan|secure[_-]?payment|helios[_-]?(?:logo|badge|trust)|trust[_-]?badge/i;
 
 /**
  * Softer tokens applied only to the **last** gallery slot.
  * Retailer certificates (JIT / Helios / …) are usually the last picture.
  */
 const LAST_SLOT_SOFT_CERT_RE =
-  /certificate|authenticity|guaranteed|authori[sz]ed|genuine|trust[_-]?badge|coa(?:[_-]|$)|warranty[_-]?card|dkny[_-]?cert|_cert(?:ificate)?(?:[_-]|$)/i;
+  /certificate|authenticity|guaranteed|authori[sz]ed|genuine|trust[_-]?badge|coa(?:[_-]|$)|warranty[_-]?card|dkny[_-]?cert|guess[_-]?cert|_cert(?:ificate)?(?:[_-]|$)/i;
 
 const DEFAULT_HASHES_PATH = path.join(
   __dirname,

@@ -41,6 +41,7 @@ const phillipPlein = require("./brands/phillip-plein");
 const victorinox = require("./brands/victorinox");
 const alba = require("./brands/alba");
 const dkny = require("./brands/dkny");
+const guess = require("./brands/guess");
 const { fetchBuffer, sleep, imageExtFromBuffer } = require("./lib/http");
 const {
   MERGE_POLICY,
@@ -75,6 +76,7 @@ const PHILLIP_PLEIN_BATCH_DIR = path.join(OUTPUT_ROOT, "phillip-plein-batch");
 const VICTORINOX_BATCH_DIR = path.join(OUTPUT_ROOT, "victorinox-batch");
 const ALBA_BATCH_DIR = path.join(OUTPUT_ROOT, "alba-batch");
 const DKNY_BATCH_DIR = path.join(OUTPUT_ROOT, "dkny-batch");
+const GUESS_BATCH_DIR = path.join(OUTPUT_ROOT, "guess-batch");
 /** @deprecated Prefer BALMAIN_BATCH_DIR / TITAN_BATCH_DIR — kept for health payload */
 const BATCH_DIR = TITAN_BATCH_DIR;
 const APPROVED_PATH = path.join(OUTPUT_ROOT, "review-approved.json");
@@ -240,6 +242,15 @@ const PROGRESS_BRANDS = [
       path.join(OUTPUT_ROOT, "dkny-need-recover"),
     ],
   },
+  {
+    id: "guess",
+    label: "Guess",
+    csv: path.join(INPUT_ROOT, "guess-skus.csv"),
+    batchDirs: [
+      GUESS_BATCH_DIR,
+      path.join(OUTPUT_ROOT, "guess-need-recover"),
+    ],
+  },
 ];
 
 /** Brands removed from the review sidebar after approved DB push. */
@@ -276,6 +287,7 @@ function productBrandKey(product) {
   if (/^victorinox$/.test(brand)) return "victorinox";
   if (/^alba$/.test(brand)) return "alba";
   if (/^dkny$/.test(brand)) return "dkny";
+  if (/^guess$/.test(brand)) return "guess";
   if (brand) return brand;
   const src = String(product?.source || "").toLowerCase();
   if (src === "balmainwatches" || src === "tatacliq") {
@@ -494,6 +506,13 @@ const BRANDS = {
     enrichSku: dkny.enrichSku,
     normalizeSku: dkny.normalizeSku,
     defaultSku: "DK1G135M0055",
+  },
+  guess: {
+    id: "guess",
+    label: "Guess",
+    enrichSku: guess.enrichSku,
+    normalizeSku: guess.normalizeSku,
+    defaultSku: "GW1061G2",
   },
 };
 

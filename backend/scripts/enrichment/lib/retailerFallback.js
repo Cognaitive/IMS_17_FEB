@@ -64,6 +64,8 @@ const TATA_CLIQ_REF_URLS = {
     "https://luxury.tatacliq.com/michael-kors-hayes-men-40-mm/p-mp000000031884288",
   FS6187:
     "https://luxury.tatacliq.com/fossil-machine-men-41-mm/p-mp000000031884284",
+  GW1061G2:
+    "https://luxury.tatacliq.com/guess-velocity-men-43-mm/p-mp000000030856714",
 };
 
 /** Known TGT Luxe PDPs (compact SKU → URL). */

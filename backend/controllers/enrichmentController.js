@@ -49,6 +49,7 @@ const phillipPlein = require("../scripts/enrichment/brands/phillip-plein");
 const victorinox = require("../scripts/enrichment/brands/victorinox");
 const alba = require("../scripts/enrichment/brands/alba");
 const dkny = require("../scripts/enrichment/brands/dkny");
+const guess = require("../scripts/enrichment/brands/guess");
 
 const ENRICHMENT_ROOT = path.join(__dirname, "../scripts/enrichment");
 const ENRICHMENT_OUTPUT = path.join(ENRICHMENT_ROOT, "output");
@@ -151,6 +152,10 @@ const DKNY_BATCH_PRODUCTS_PATH = path.join(
   ENRICHMENT_OUTPUT,
   "dkny-batch/products.json"
 );
+const GUESS_BATCH_PRODUCTS_PATH = path.join(
+  ENRICHMENT_OUTPUT,
+  "guess-batch/products.json"
+);
 
 let balmainBatchCache = { mtimeMs: 0, bySku: new Map() };
 let titanBatchCache = { mtimeMs: 0, fingerprint: "", bySku: new Map() };
@@ -170,6 +175,7 @@ let phillipPleinBatchCache = { mtimeMs: 0, fingerprint: "", bySku: new Map() };
 let victorinoxBatchCache = { mtimeMs: 0, fingerprint: "", bySku: new Map() };
 let albaBatchCache = { mtimeMs: 0, fingerprint: "", bySku: new Map() };
 let dknyBatchCache = { mtimeMs: 0, fingerprint: "", bySku: new Map() };
+let guessBatchCache = { mtimeMs: 0, fingerprint: "", bySku: new Map() };
 
 function balmainSkuKey(raw) {
   try {
@@ -361,6 +367,17 @@ function albaSkuKey(raw) {
 function dknySkuKey(raw) {
   try {
     return dkny.normalizeSku(raw).compact;
+  } catch {
+    return String(raw || "")
+      .trim()
+      .toUpperCase()
+      .replace(/[.\-_\s]/g, "");
+  }
+}
+
+function guessSkuKey(raw) {
+  try {
+    return guess.normalizeSku(raw).compact;
   } catch {
     return String(raw || "")
       .trim()
@@ -829,6 +846,10 @@ function isDknyBrand(brand) {
   return /^dkny$/i.test(String(brand || "").trim());
 }
 
+function isGuessBrand(brand) {
+  return /^guess$/i.test(String(brand || "").trim());
+}
+
 function loadRadoBatchIndex() {
   return loadPrefixedBrandBatchIndex(
     "rado",
@@ -919,6 +940,15 @@ function loadDknyBatchIndex() {
   );
 }
 
+function loadGuessBatchIndex() {
+  return loadPrefixedBrandBatchIndex(
+    "guess",
+    GUESS_BATCH_PRODUCTS_PATH,
+    guessBatchCache,
+    guessSkuKey
+  );
+}
+
 const ENRICHABLE_BRANDS = [
   "Balmain",
   "Titan",
@@ -938,6 +968,7 @@ const ENRICHABLE_BRANDS = [
   "Victorinox",
   "Alba",
   "DKNY",
+  "Guess",
 ];
 
 function detectEnrichmentBrand(brand) {
@@ -1321,6 +1352,17 @@ async function resolveDknyEnrichmentRecord(sku, opts = {}) {
   });
 }
 
+async function resolveGuessEnrichmentRecord(sku, opts = {}) {
+  return resolveSimpleBrandRecord(sku, {
+    ...opts,
+    loadBatch: loadGuessBatchIndex,
+    skuMatchKeys: guess.skuMatchKeys,
+    keyFn: guessSkuKey,
+    enrichSku: guess.enrichSku,
+    missLabel: "guess-batch / guess-*",
+  });
+}
+
 async function pullBrandEnrichment(req, res, {
   brandLabel,
   enrichmentKey,
@@ -1678,6 +1720,14 @@ const pullDknyEnrichment = async (req, res) =>
     resolveRecord: resolveDknyEnrichmentRecord,
   });
 
+const pullGuessEnrichment = async (req, res) =>
+  pullBrandEnrichment(req, res, {
+    brandLabel: "Guess",
+    enrichmentKey: "guess",
+    isBrand: isGuessBrand,
+    resolveRecord: resolveGuessEnrichmentRecord,
+  });
+
 const ENRICH_HANDLERS = {
   balmain: pullBalmainEnrichment,
   titan: pullTitanEnrichment,
@@ -1697,6 +1747,7 @@ const ENRICH_HANDLERS = {
   victorinox: pullVictorinoxEnrichment,
   alba: pullAlbaEnrichment,
   dkny: pullDknyEnrichment,
+  guess: pullGuessEnrichment,
 };
 
 // @desc    Pull brand enrichment — detects Balmain / Titan / Timex / Tissot / Fossil / Casio / Seiko / Longines / Rado / Emporio Armani / Armani Exchange / Earnshaw / Alexandre Christie / Michael Kors
@@ -2339,6 +2390,7 @@ module.exports = {
   pullVictorinoxEnrichment,
   pullAlbaEnrichment,
   pullDknyEnrichment,
+  pullGuessEnrichment,
   pullProductEnrichment,
   publishProduct,
   reportProductMismatch,
@@ -2362,6 +2414,7 @@ module.exports = {
   loadVictorinoxBatchIndex,
   loadAlbaBatchIndex,
   loadDknyBatchIndex,
+  loadGuessBatchIndex,
   detectEnrichmentBrand,
   ENRICHABLE_BRANDS,
 };

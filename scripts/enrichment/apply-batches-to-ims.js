@@ -152,6 +152,11 @@ const BRAND_BATCHES = [
     brandRe: /^dkny$/i,
     dirs: ["dkny-batch", "dkny-need-recover"],
   },
+  {
+    id: "guess",
+    brandRe: /^guess$/i,
+    dirs: ["guess-batch", "guess-need-recover"],
+  },
 ];
 
 const brandModules = {};

@@ -53,11 +53,11 @@ const SUMMARY_PATH = path.join(OUT_DIR, "summary.json");
 
 /** Filename / path tokens that mark retailer authenticity certificates */
 const CERT_URL_RE =
-  /certificate|authenticity|guaranteed[_-]?authentic|authorised[_-]?seller|authorized[_-]?seller|dkny[_-]?certificate|[_-]cert(?:ificate)?(?:[_-]|$)/i;
+  /certificate|authenticity|guaranteed[_-]?authentic|authorised[_-]?seller|authorized[_-]?seller|dkny[_-]?certificate|guess[_-]?certificate|[_-]cert(?:ificate)?(?:[_-]|$)/i;
 
 /** Soft tokens — used only on the last gallery slot (certs usually last). */
 const LAST_SLOT_SOFT_CERT_RE =
-  /certificate|authenticity|guaranteed|authori[sz]ed|genuine|trust[_-]?badge|coa(?:[_-]|$)|warranty[_-]?card|dkny[_-]?cert|_cert(?:ificate)?(?:[_-]|$)/i;
+  /certificate|authenticity|guaranteed|authori[sz]ed|genuine|trust[_-]?badge|coa(?:[_-]|$)|warranty[_-]?card|dkny[_-]?cert|guess[_-]?cert|_cert(?:ificate)?(?:[_-]|$)/i;
 
 function parseArgs(argv) {
   const args = {
