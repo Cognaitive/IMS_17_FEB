@@ -990,6 +990,7 @@ function detectEnrichmentBrand(brand) {
   if (isVictorinoxBrand(brand)) return "victorinox";
   if (isAlbaBrand(brand)) return "alba";
   if (isDknyBrand(brand)) return "dkny";
+  if (isGuessBrand(brand)) return "guess";
   return null;
 }
 
