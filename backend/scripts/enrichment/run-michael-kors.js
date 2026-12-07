@@ -9,7 +9,8 @@
  *   node run-michael-kors.js MK7688 --url 'https://www.michaelkors.com/mini-lexington-black-tone-watch/MK7688.html'
  *   node run-michael-kors.js --csv input/michael-kors-skus.csv --download-images --out output/michael-kors-batch
  *
- * Resolve: official URL / REF map / search. Official miss → Collective / Tata Cliq / TGT Luxe / Ethos.
+ * Resolve: official URL / REF map / search. Official miss → Collective / Tata Cliq /
+ * Helios / Just In Time / TGT Luxe / Ethos. Never copy certificate slides.
  * Akamai often blocks Node — use --prefer-fixture / fixtures/michael-kors-<SKU>.html.
  *
  * Output (under ./output/<timestamp>/ or --out):
@@ -43,13 +44,15 @@ Options:
   --url <url>            Force official PDP URL for the first / only SKU
   --collective-url <url> The Collective PDP (used after official miss)
   --tatacliq-url <url>   Tata Cliq Luxury PDP (used after Collective miss)
+  --jit-url <url>        Just In Time PDP (used in luxury retailer chain)
   --tgtluxe-url <url>    TGT Luxe PDP (used after Tata Cliq miss)
   --ethos-url <url>      Ethos PDP (miss-recovery)
   --collective-only      Skip official; scrape The Collective only
   --tatacliq-only        Skip official/Collective; scrape Tata Cliq only
+  --jit-only             Skip official; scrape Just In Time only
   --tgtluxe-only         Skip official/Collective/Tata; scrape TGT Luxe only
   --ethos-only           Skip official/retailers ahead of Ethos; scrape Ethos only
-  --skip-retailer-fallback  Do not try Collective/Tata/TGT/Ethos after official miss
+  --skip-retailer-fallback  Do not try Collective/Tata/JIT/TGT/Ethos after official miss
   --out <dir>            Output directory (default: output/<iso-timestamp>)
   --delay <ms>           Delay between live requests (default: 1200)
   --download-images      Stage images under output/.../images/<SKU>/
@@ -83,10 +86,12 @@ function parseArgs(argv) {
     stdoutOnly: false,
     collectiveUrl: null,
     tataCliqUrl: null,
+    justInTimeUrl: null,
     tgtLuxeUrl: null,
     ethosUrl: null,
     collectiveOnly: false,
     tataCliqOnly: false,
+    justInTimeOnly: false,
     tgtLuxeOnly: false,
     ethosOnly: false,
     skipRetailerFallback: false,
@@ -106,6 +111,8 @@ function parseArgs(argv) {
       args.collectiveUrl = argv[++i];
     } else if (a === "--tatacliq-url" || a === "--tata-cliq-url") {
       args.tataCliqUrl = argv[++i];
+    } else if (a === "--jit-url" || a === "--justintime-url") {
+      args.justInTimeUrl = argv[++i];
     } else if (a === "--tgtluxe-url" || a === "--tgt-luxe-url") {
       args.tgtLuxeUrl = argv[++i];
     } else if (a === "--ethos-url") {
@@ -114,6 +121,8 @@ function parseArgs(argv) {
       args.collectiveOnly = true;
     } else if (a === "--tatacliq-only" || a === "--tata-cliq-only") {
       args.tataCliqOnly = true;
+    } else if (a === "--jit-only" || a === "--justintime-only") {
+      args.justInTimeOnly = true;
     } else if (a === "--tgtluxe-only" || a === "--tgt-luxe-only") {
       args.tgtLuxeOnly = true;
     } else if (a === "--ethos-only") {
@@ -233,6 +242,9 @@ function refererFor(product) {
   if (product.source === "ethos") {
     referer = "https://www.ethoswatches.com/";
   }
+  if (product.source === "justintime") {
+    referer = "https://justintime.in/";
+  }
   return referer;
 }
 
@@ -292,6 +304,10 @@ async function main() {
         (jobs.length === 1 ? args.tataCliqUrl : null) ||
         job.tataCliqUrl ||
         null,
+      justInTimeUrl:
+        (jobs.length === 1 ? args.justInTimeUrl : null) ||
+        job.justInTimeUrl ||
+        null,
       tgtLuxeUrl:
         (jobs.length === 1 ? args.tgtLuxeUrl : null) ||
         job.tgtLuxeUrl ||
@@ -300,6 +316,7 @@ async function main() {
         (jobs.length === 1 ? args.ethosUrl : null) || job.ethosUrl || null,
       collectiveOnly: args.collectiveOnly,
       tataCliqOnly: args.tataCliqOnly,
+      justInTimeOnly: args.justInTimeOnly,
       tgtLuxeOnly: args.tgtLuxeOnly,
       ethosOnly: args.ethosOnly,
       skipRetailerFallback: args.skipRetailerFallback,

@@ -11,7 +11,9 @@
  *   2. REF_URLS map
  *   3. Search page PDP link (often Akamai-blocked for Node)
  *   4. Fixtures under fixtures/michael-kors-{SKU}.html / {SKU}.html
- *   5. On official miss: Collective → Tata Cliq Luxury → TGT Luxe → Ethos
+ *   5. On official miss: Collective → Tata Cliq Luxury → Helios → Just In Time
+ *      → TGT Luxe → Ethos (`retailerFallback` preset `luxury`). Cert / retailer-logo
+ *      slides stripped via `retailerImageHygiene` on extract/merge/apply.
  *
  * Specs from PDP bullet list + JSON-LD Product. Images from
  * assets.michaelkors.com (SKU in filename; prefer ECOM_Image_Large).
@@ -37,6 +39,7 @@ const SITE_ORIGIN = "https://www.michaelkors.com";
 const SOURCE_OFFICIAL = "michael-kors";
 const SOURCE_COLLECTIVE = RETAILER_SOURCE.COLLECTIVE;
 const SOURCE_TATA = RETAILER_SOURCE.TATA;
+const SOURCE_JIT = RETAILER_SOURCE.JUSTINTIME;
 const SOURCE_TGT = RETAILER_SOURCE.TGT;
 const SOURCE_ETHOS = RETAILER_SOURCE.ETHOS;
 
@@ -514,7 +517,9 @@ async function enrichSku(sku, options = {}) {
     options.collectiveOnly ||
     options.tataCliqOnly ||
     options.tgtLuxeOnly ||
-    options.ethosOnly
+    options.ethosOnly ||
+    options.justInTimeOnly ||
+    options.jitOnly
   ) {
     const retailer = await enrichFromRetailerFallback(sku, options);
     if (retailer && retailer.status === "ok") return retailer;
@@ -580,6 +585,7 @@ module.exports = {
   SOURCE_OFFICIAL,
   SOURCE_COLLECTIVE,
   SOURCE_TATA,
+  SOURCE_JIT,
   SOURCE_TGT,
   SOURCE_ETHOS,
   REF_URLS,
