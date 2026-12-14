@@ -2,7 +2,7 @@
 
 /**
  * Staff mismatch copilot: enrich a SKU from a pasted competitor PDP URL
- * (Tata / JIT / Helios / Collective / TGT / Ethos).
+ * (Tata / JIT / Helios / Collective / TGT / Ethos / Myntra).
  */
 
 const { enrichFromTataCliq } = require("./tatacliq");
@@ -11,10 +11,11 @@ const { enrichFromHelios } = require("./helios");
 const { enrichFromCollective } = require("./thecollective");
 const { enrichFromTgtLuxe } = require("./tgtluxe");
 const { enrichFromEthos } = require("./ethos");
+const { enrichFromMyntra } = require("./myntra");
 const { auditProductImages } = require("./retailerImageHygiene");
 
 const SUPPORTED =
-  "Tata Cliq, Just In Time, Helios, The Collective, TGT Luxe, or Ethos";
+  "Tata Cliq, Just In Time, Helios, The Collective, TGT Luxe, Ethos, or Myntra";
 
 function compactSku(raw) {
   return String(raw || "")
@@ -37,6 +38,7 @@ function detectRetailerFromUrl(url) {
   if (host.includes("thecollective")) return "collective";
   if (host.includes("tgtluxe")) return "tgtluxe";
   if (host.includes("ethoswatches") || host.includes("ethos")) return "ethos";
+  if (host.includes("myntra")) return "myntra";
   return null;
 }
 
@@ -104,6 +106,11 @@ async function enrichFromCompetitorUrl(sku, url, options = {}) {
     result = await enrichFromEthos(compact, {
       ...common,
       ethosUrl: sourceUrl,
+    });
+  } else if (retailer === "myntra") {
+    result = await enrichFromMyntra(compact, {
+      ...common,
+      myntraUrl: sourceUrl,
     });
   } else {
     return {

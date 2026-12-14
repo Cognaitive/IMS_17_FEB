@@ -103,7 +103,7 @@ export const rejectProductEnrichment = async (id) => {
 }
 
 /**
- * Staff mismatch copilot — pull competitor PDP (Tata/JIT/Helios/…) and
+ * Staff mismatch copilot — pull competitor PDP (Tata/JIT/Helios/Myntra/…) and
  * propose/apply images (+ title/price if present). Pass confirm:true for
  * published listings after staff confirms the proposal.
  */

@@ -98,12 +98,16 @@ function parseArgs(argv) {
       args.justInTimeUrl = argv[++i];
     } else if (a === "--helios-url") {
       args.heliosUrl = argv[++i];
+    } else if (a === "--myntra-url") {
+      args.myntraUrl = argv[++i];
     } else if (a === "--official-only" || a === "--citizen-only") {
       args.officialOnly = true;
     } else if (a === "--jit-only" || a === "--justintime-only") {
       args.justInTimeOnly = true;
     } else if (a === "--helios-only") {
       args.heliosOnly = true;
+    } else if (a === "--myntra-only") {
+      args.myntraOnly = true;
     } else if (a === "--skip-official") {
       args.skipOfficial = true;
     } else if (a === "--skip-retailer-fallback") {
