@@ -10,6 +10,10 @@ const BulkActions = ({
   onBulkDelete,
   onBulkCategoryChange,
   onBulkExportCSV,
+  onBulkGetDetails,
+  onBulkApprove,
+  bulkBusy = false,
+  bulkProgress = null,
   onClearSelection 
 }) => {
   const [showEditForm, setShowEditForm] = useState(false)
@@ -60,10 +64,20 @@ const BulkActions = ({
     setCategoryValue('')
   }
 
+  const progressLabel =
+    bulkProgress && bulkProgress.total > 0
+      ? `${bulkProgress.label || 'Working'} ${bulkProgress.done}/${bulkProgress.total}${
+          bulkProgress.current ? ` · ${bulkProgress.current}` : ''
+        }`
+      : null
+
   return (
     <div className="bulk-actions-toolbar">
       <div className="bulk-actions-info">
         <span className="selected-count">{selectedCount} selected</span>
+        {progressLabel && (
+          <span className="bulk-progress-label">{progressLabel}</span>
+        )}
       </div>
       
       <div className="bulk-actions-buttons">
@@ -151,19 +165,70 @@ const BulkActions = ({
           </form>
         ) : (
           <>
-            <button onClick={() => setShowEditForm(true)} className="btn-bulk-edit">
+            {typeof onBulkGetDetails === 'function' && (
+              <button
+                type="button"
+                onClick={onBulkGetDetails}
+                className="btn-bulk-get-details"
+                disabled={bulkBusy}
+                title="Get details for selected enrichable brands (does not publish)"
+              >
+                {bulkBusy && bulkProgress?.type === 'enrich'
+                  ? 'Getting details…'
+                  : 'Get details'}
+              </button>
+            )}
+            {typeof onBulkApprove === 'function' && (
+              <button
+                type="button"
+                onClick={onBulkApprove}
+                className="btn-bulk-approve"
+                disabled={bulkBusy}
+                title="Approve & go live for selected unpublished products"
+              >
+                {bulkBusy && bulkProgress?.type === 'approve'
+                  ? 'Publishing…'
+                  : 'Approve & go live'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowEditForm(true)}
+              className="btn-bulk-edit"
+              disabled={bulkBusy}
+            >
               Bulk Edit
             </button>
-            <button onClick={() => setShowCategoryForm(true)} className="btn-change-category">
+            <button
+              type="button"
+              onClick={() => setShowCategoryForm(true)}
+              className="btn-change-category"
+              disabled={bulkBusy}
+            >
               Change Category
             </button>
-            <button onClick={onBulkDelete} className="btn-delete-selected">
+            <button
+              type="button"
+              onClick={onBulkDelete}
+              className="btn-delete-selected"
+              disabled={bulkBusy}
+            >
               Delete Selected
             </button>
-            <button onClick={onBulkExportCSV} className="btn-export-csv">
+            <button
+              type="button"
+              onClick={onBulkExportCSV}
+              className="btn-export-csv"
+              disabled={bulkBusy}
+            >
               Export CSV
             </button>
-            <button onClick={onClearSelection} className="btn-clear-selection">
+            <button
+              type="button"
+              onClick={onClearSelection}
+              className="btn-clear-selection"
+              disabled={bulkBusy}
+            >
               Clear
             </button>
           </>

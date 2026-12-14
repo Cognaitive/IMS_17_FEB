@@ -10,6 +10,10 @@ const MobileSelectionBar = ({
   onBulkDelete,
   onBulkCategoryChange,
   onBulkExportCSV,
+  onBulkGetDetails,
+  onBulkApprove,
+  bulkBusy = false,
+  bulkProgress = null,
   onClearSelection 
 }) => {
   const [showEditForm, setShowEditForm] = useState(false)
@@ -158,25 +162,78 @@ const MobileSelectionBar = ({
     )
   }
 
+  const progressLabel =
+    bulkProgress && bulkProgress.total > 0
+      ? `${bulkProgress.done}/${bulkProgress.total}`
+      : null
+
   return (
     <div className="mobile-selection-bar">
       <div className="mobile-selection-info">
         <span className="mobile-selected-count">{selectedCount} selected</span>
+        {progressLabel && (
+          <span className="mobile-bulk-progress">{progressLabel}</span>
+        )}
       </div>
       <div className="mobile-selection-actions">
-        <button onClick={() => setShowEditForm(true)} className="btn-bulk-edit-mobile">
+        {typeof onBulkGetDetails === 'function' && (
+          <button
+            type="button"
+            onClick={onBulkGetDetails}
+            className="btn-get-details-mobile"
+            disabled={bulkBusy}
+          >
+            {bulkBusy && bulkProgress?.type === 'enrich' ? '…' : 'Details'}
+          </button>
+        )}
+        {typeof onBulkApprove === 'function' && (
+          <button
+            type="button"
+            onClick={onBulkApprove}
+            className="btn-approve-mobile"
+            disabled={bulkBusy}
+          >
+            {bulkBusy && bulkProgress?.type === 'approve' ? '…' : 'Approve'}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setShowEditForm(true)}
+          className="btn-bulk-edit-mobile"
+          disabled={bulkBusy}
+        >
           Edit
         </button>
-        <button onClick={() => setShowCategoryForm(true)} className="btn-change-category-mobile">
+        <button
+          type="button"
+          onClick={() => setShowCategoryForm(true)}
+          className="btn-change-category-mobile"
+          disabled={bulkBusy}
+        >
           Category
         </button>
-        <button onClick={onBulkDelete} className="btn-delete-mobile">
+        <button
+          type="button"
+          onClick={onBulkDelete}
+          className="btn-delete-mobile"
+          disabled={bulkBusy}
+        >
           Delete
         </button>
-        <button onClick={onBulkExportCSV} className="btn-export-mobile">
+        <button
+          type="button"
+          onClick={onBulkExportCSV}
+          className="btn-export-mobile"
+          disabled={bulkBusy}
+        >
           Export
         </button>
-        <button onClick={onClearSelection} className="btn-clear-mobile">
+        <button
+          type="button"
+          onClick={onClearSelection}
+          className="btn-clear-mobile"
+          disabled={bulkBusy}
+        >
           Clear
         </button>
       </div>

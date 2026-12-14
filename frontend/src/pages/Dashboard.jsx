@@ -98,6 +98,7 @@ const Dashboard = () => {
   const [showExportModal, setShowExportModal] = useState(false)
   const [showImportModal, setShowImportModal] = useState(false)
   const [enrichmentBusy, setEnrichmentBusy] = useState(null)
+  const [bulkProgress, setBulkProgress] = useState(null)
   const [mismatchProduct, setMismatchProduct] = useState(null)
   const [mismatchSubmitting, setMismatchSubmitting] = useState(false)
 
@@ -257,6 +258,187 @@ const Dashboard = () => {
       )
     } finally {
       setEnrichmentBusy(null)
+    }
+  }
+
+  /** Selected rows on the current page only (header select-all is page-scoped). */
+  const selectedOnPage = useMemo(
+    () => products.filter((p) => selectedIds.has(p._id)),
+    [products, selectedIds]
+  )
+
+  const handleBulkGetDetails = async () => {
+    if (!canEditProducts || enrichmentBusy) return
+    const offPage = selectedIds.size - selectedOnPage.length
+    const targets = selectedOnPage.filter(isEnrichableProduct)
+    const skippedBrand = selectedOnPage.length - targets.length
+
+    if (!targets.length) {
+      toast.error(
+        skippedBrand
+          ? 'None of the selected products on this page support Get details'
+          : 'Select enrichable products on this page first'
+      )
+      return
+    }
+
+    const notes = []
+    if (skippedBrand) {
+      notes.push(`${skippedBrand} skipped (brand not enrichable)`)
+    }
+    if (offPage > 0) {
+      notes.push(
+        `${offPage} selected off this page ignored — select-all is this page only`
+      )
+    }
+    const noteBlock = notes.length ? `\n\n${notes.join('\n')}` : ''
+    if (
+      !window.confirm(
+        `Get details for ${targets.length} product(s)?\n\nRuns one-by-one (live scrape). Does not publish.${noteBlock}`
+      )
+    ) {
+      return
+    }
+
+    setEnrichmentBusy('bulk-enrich')
+    let ok = 0
+    let unchanged = 0
+    let fail = 0
+    const failures = []
+    const BULK_ENRICH_GAP_MS = 600
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        const product = targets[i]
+        const skuLabel = product.sku || product._id
+        setBulkProgress({
+          type: 'enrich',
+          label: 'Get details',
+          done: i,
+          total: targets.length,
+          current: skuLabel,
+        })
+        try {
+          const res = await pullProductEnrichment(product._id, {
+            liveScrape: true,
+          })
+          const fillCount =
+            res?.data?.fillCount ?? res?.data?.fill?.length ?? 0
+          if (fillCount > 0) {
+            ok += 1
+          } else {
+            unchanged += 1
+          }
+          // Refresh list after each success so thumbnails/titles appear as we go
+          queryClient.invalidateQueries({ queryKey: productKeys.lists() })
+        } catch (err) {
+          fail += 1
+          const reason =
+            err?.response?.data?.message || err?.message || 'failed'
+          failures.push(`${skuLabel}: ${reason}`)
+        }
+        setBulkProgress({
+          type: 'enrich',
+          label: 'Get details',
+          done: i + 1,
+          total: targets.length,
+          current: skuLabel,
+        })
+        if (i < targets.length - 1) {
+          await sleep(BULK_ENRICH_GAP_MS)
+        }
+      }
+      queryClient.invalidateQueries({ queryKey: productKeys.lists() })
+      const parts = [`${ok} filled`]
+      if (unchanged) parts.push(`${unchanged} already complete`)
+      if (fail) parts.push(`${fail} failed`)
+      const summary = `Get details finished: ${parts.join(', ')}`
+      if (fail === 0) {
+        toast.success(summary)
+      } else {
+        const sample = failures.slice(0, 5).join(' · ')
+        const more =
+          failures.length > 5 ? ` · +${failures.length - 5} more` : ''
+        toast.error(`${summary}${sample ? ` — ${sample}${more}` : ''}`)
+      }
+    } finally {
+      setEnrichmentBusy(null)
+      setBulkProgress(null)
+    }
+  }
+
+  const handleBulkApprove = async () => {
+    if (!canPublish || enrichmentBusy) return
+    const offPage = selectedIds.size - selectedOnPage.length
+    const targets = selectedOnPage.filter((p) => !p.isPublished)
+
+    if (!targets.length) {
+      toast.error(
+        selectedOnPage.length
+          ? 'All selected products on this page are already published'
+          : 'Select unpublished products on this page first'
+      )
+      return
+    }
+
+    const notes = []
+    if (offPage > 0) {
+      notes.push(
+        `${offPage} selected off this page ignored — select-all is this page only`
+      )
+    }
+    const noteBlock = notes.length ? `\n\n${notes.join('\n')}` : ''
+    if (
+      !window.confirm(
+        `Approve & go live for ${targets.length} product(s)?\n\nRequires title, image, and price > ₹0 (sold-out OK). Price anomalies still ask per product.${noteBlock}`
+      )
+    ) {
+      return
+    }
+
+    setEnrichmentBusy('bulk-approve')
+    let ok = 0
+    let fail = 0
+    let cancelled = 0
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        const product = targets[i]
+        setBulkProgress({
+          type: 'approve',
+          label: 'Approve',
+          done: i,
+          total: targets.length,
+          current: product.sku || product._id,
+        })
+        try {
+          const result = await approvePublishWithPriceGuard(
+            product,
+            publishProduct,
+            { skipInitialConfirm: true }
+          )
+          if (result.cancelled) cancelled += 1
+          else if (result.published) ok += 1
+          else fail += 1
+        } catch {
+          fail += 1
+        }
+        setBulkProgress({
+          type: 'approve',
+          label: 'Approve',
+          done: i + 1,
+          total: targets.length,
+          current: product.sku || product._id,
+        })
+      }
+      queryClient.invalidateQueries({ queryKey: productKeys.lists() })
+      const bits = [`${ok} published`]
+      if (cancelled) bits.push(`${cancelled} skipped`)
+      if (fail) bits.push(`${fail} failed`)
+      if (fail) toast.error(`Approve finished: ${bits.join(', ')}`)
+      else toast.success(`Approve finished: ${bits.join(', ')}`)
+    } finally {
+      setEnrichmentBusy(null)
+      setBulkProgress(null)
     }
   }
 
@@ -558,6 +740,10 @@ const Dashboard = () => {
               }
             }}
             onBulkExportCSV={handleOpenExport}
+            onBulkGetDetails={canEditProducts ? handleBulkGetDetails : undefined}
+            onBulkApprove={canPublish ? handleBulkApprove : undefined}
+            bulkBusy={Boolean(enrichmentBusy)}
+            bulkProgress={bulkProgress}
             onClearSelection={() => setSelectedIds(new Set())}
           />
         ) : (
@@ -932,26 +1118,7 @@ const Dashboard = () => {
               hasActiveFilters={hasActiveFilters}
             />
 
-            <InventoryTable
-              products={products}
-              onView={handleViewProduct}
-              onEdit={handleEditProduct}
-              onDelete={handleDeleteClick}
-              onGetDetails={canEditProducts ? handleGetDetails : undefined}
-              onApprove={canPublish ? handleApprovePublish : undefined}
-              onReportMismatch={
-                canEditProducts ? handleOpenMismatchReport : undefined
-              }
-              enrichmentBusy={enrichmentBusy}
-              loading={productsLoading}
-              selectedIds={selectedIds}
-              onSelectionChange={setSelectedIds}
-              page={pagination.page}
-              limit={pagination.limit}
-              canEdit={canEditProducts}
-              canPublish={canPublish}
-            />
-
+            {/* Above the table so selection is obvious; was below 50 rows + stuck under sticky header */}
             {selectedIds.size > 0 && (
               <BulkActions
                 selectedCount={selectedIds.size}
@@ -1005,9 +1172,33 @@ const Dashboard = () => {
                   }
                 }}
                 onBulkExportCSV={handleOpenExport}
+                onBulkGetDetails={canEditProducts ? handleBulkGetDetails : undefined}
+                onBulkApprove={canPublish ? handleBulkApprove : undefined}
+                bulkBusy={Boolean(enrichmentBusy)}
+                bulkProgress={bulkProgress}
                 onClearSelection={() => setSelectedIds(new Set())}
               />
             )}
+
+            <InventoryTable
+              products={products}
+              onView={handleViewProduct}
+              onEdit={handleEditProduct}
+              onDelete={handleDeleteClick}
+              onGetDetails={canEditProducts ? handleGetDetails : undefined}
+              onApprove={canPublish ? handleApprovePublish : undefined}
+              onReportMismatch={
+                canEditProducts ? handleOpenMismatchReport : undefined
+              }
+              enrichmentBusy={enrichmentBusy}
+              loading={productsLoading}
+              selectedIds={selectedIds}
+              onSelectionChange={setSelectedIds}
+              page={pagination.page}
+              limit={pagination.limit}
+              canEdit={canEditProducts}
+              canPublish={canPublish}
+            />
 
             {pagination.pages > 0 && (
               <PaginationBar

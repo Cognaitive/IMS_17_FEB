@@ -3,15 +3,16 @@
   color: white;
   padding: 1rem 1.5rem;
   border-radius: 8px;
-  margin-top: 1rem;
+  margin: 0 0 1rem;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 1rem;
   flex-wrap: wrap;
+  /* Sit just under .dashboard-header (sticky z-index 200) while scrolling the table */
   position: sticky;
-  top: 0;
-  z-index: 100;
+  top: 64px;
+  z-index: 150;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 
@@ -33,11 +34,19 @@
   flex-wrap: wrap;
 }
 
+.bulk-progress-label {
+  font-size: 0.85rem;
+  opacity: 0.95;
+  font-weight: 500;
+}
+
 .btn-clear-selection,
 .btn-bulk-edit,
 .btn-change-category,
 .btn-delete-selected,
-.btn-export-csv {
+.btn-export-csv,
+.btn-bulk-get-details,
+.btn-bulk-approve {
   padding: 0.5rem 1rem;
   border: none;
   border-radius: 6px;
@@ -46,6 +55,35 @@
   cursor: pointer;
   transition: all 0.2s;
   white-space: nowrap;
+}
+
+.btn-clear-selection:disabled,
+.btn-bulk-edit:disabled,
+.btn-change-category:disabled,
+.btn-delete-selected:disabled,
+.btn-export-csv:disabled,
+.btn-bulk-get-details:disabled,
+.btn-bulk-approve:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn-bulk-get-details {
+  background: #0f172a;
+  color: white;
+}
+
+.btn-bulk-get-details:hover:not(:disabled) {
+  background: #1e293b;
+}
+
+.btn-bulk-approve {
+  background: #16a34a;
+  color: white;
+}
+
+.btn-bulk-approve:hover:not(:disabled) {
+  background: #15803d;
 }
 
 .btn-clear-selection {

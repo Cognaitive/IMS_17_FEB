@@ -65,6 +65,32 @@ function getExtensionFromMimeType(mimeType) {
   return map[mimeType] || ".jpg";
 }
 
+/** Optional outbound proxy: IMAGE_MIGRATE_PROXY || HTTPS_PROXY || HTTP_PROXY */
+let _downloadProxyAgents;
+function getDownloadProxyAgents() {
+  if (_downloadProxyAgents !== undefined) return _downloadProxyAgents;
+  const proxyUrl = String(
+    process.env.IMAGE_MIGRATE_PROXY ||
+      process.env.HTTPS_PROXY ||
+      process.env.HTTP_PROXY ||
+      ""
+  ).trim();
+  if (!proxyUrl) {
+    _downloadProxyAgents = null;
+    return null;
+  }
+  try {
+    const { HttpsProxyAgent } = require("https-proxy-agent");
+    const agent = new HttpsProxyAgent(proxyUrl);
+    _downloadProxyAgents = { httpsAgent: agent, httpAgent: agent, proxy: false };
+    return _downloadProxyAgents;
+  } catch (err) {
+    console.warn("⚠️ IMAGE_MIGRATE_PROXY set but https-proxy-agent unavailable:", err.message);
+    _downloadProxyAgents = null;
+    return null;
+  }
+}
+
 /**
  * Downloads an image from an external URL and uploads it to DigitalOcean Spaces
  * @param {string} url - External image URL
@@ -103,19 +129,50 @@ async function uploadUrlToSpaces(url) {
       refererHost = new URL(url).origin;
     } catch (_) {}
 
+    const proxyAgents = getDownloadProxyAgents();
     const response = await axios.get(url, {
       responseType: "arraybuffer",
       timeout: 15000,
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
-        "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        // Prefer JPEG/PNG only — do NOT advertise image/* (Tata Cliq and similar
+        // CDNs then negotiate AVIF/HEIF that our sharp/libvips build cannot decode).
+        "Accept": "image/jpeg,image/jpg,image/png,image/webp;q=0.8,*/*;q=0.1",
         "Accept-Language": "en-US,en;q=0.9",
         ...(refererHost ? { "Referer": refererHost } : {}),
       },
+      ...(proxyAgents || {}),
     });
 
     const sourceBuf = Buffer.from(response.data);
-    if (isPlaceholderBuffer(sourceBuf) || looksLikePlaceholderUrl(response.request?.res?.responseUrl || "")) {
+    const contentType = String(
+      response.headers?.["content-type"] || response.headers?.["Content-Type"] || ""
+    ).toLowerCase();
+    const finalUrl = String(response.request?.res?.responseUrl || url);
+
+    // Rate-limit / WAF challenge pages are often tiny HTML — keep original URL,
+    // do NOT treat as Magento placeholder (that would drop the gallery slot).
+    if (/text\/html|application\/json|text\/plain/.test(contentType)) {
+      console.warn(
+        `⚠️ Non-image response (${contentType || "unknown"}, ${sourceBuf.length}b) — keeping original: ${url.slice(0, 100)}`
+      );
+      return url;
+    }
+    if (looksLikePlaceholderUrl(finalUrl)) {
+      console.warn(
+        `⚠️ Skipping Magento/placeholder redirect for ${url.slice(0, 100)}`
+      );
+      return "";
+    }
+    if (isPlaceholderBuffer(sourceBuf)) {
+      // Only drop when body is clearly an image placeholder. Tiny/unknown bodies
+      // under bulk load are often WAF/rate-limit payloads — keep the source URL.
+      if (!/^image\//.test(contentType)) {
+        console.warn(
+          `⚠️ Tiny/unknown body (${sourceBuf.length}b, ${contentType || "no-ct"}) — keeping original: ${url.slice(0, 100)}`
+        );
+        return url;
+      }
       console.warn(
         `⚠️ Skipping Magento/tiny placeholder body (${sourceBuf.length}b) for ${url.slice(0, 100)}`
       );
@@ -133,12 +190,13 @@ async function uploadUrlToSpaces(url) {
       .webp({ quality: 80 })
       .toBuffer();
 
-    // Post-process guard: collapsed near-white webp (~1.7–2KB) = placeholder survived trim
+    // Post-process guard: collapsed near-white webp (~1.7–2KB) = placeholder survived trim.
+    // Keep original URL so bulk Get details never wipes a real retailer gallery slot.
     if (processedBuffer.length < MIN_SOURCE_BYTES) {
       console.warn(
-        `⚠️ Skipping post-process tiny buffer (${processedBuffer.length}b) — likely placeholder: ${url.slice(0, 100)}`
+        `⚠️ Post-process tiny buffer (${processedBuffer.length}b) — keeping original: ${url.slice(0, 100)}`
       );
-      return "";
+      return url;
     }
 
     const mimeType = "image/webp";
@@ -245,14 +303,21 @@ async function migrateUrlsToDoSpaces(images) {
   }
 
   console.log(`🔄 Checking ${images.length} images for DO Spaces migration...`);
-  
-  // Process all uploads in parallel
-  const uploadPromises = images.map((img) => uploadUrlToSpaces(img));
-  const results = await Promise.all(uploadPromises);
-  
-  // Return the resolved list, filtering out empty strings
-  return results.filter(Boolean);
+
+  // Sequential per-product uploads — parallel Promise.all flaps retailer CDNs / DO
+  // under bulk Get details and previously dropped slots via filter(Boolean).
+  const results = [];
+  for (const img of images) {
+    results.push(await uploadUrlToSpaces(img));
+  }
+
+  // Empty string = intentional placeholder skip (drop slot). Network/WAF flaps
+  // return the original URL from uploadUrlToSpaces, so they are kept.
+  return results.filter((r) => r && String(r).trim());
 }
+
+/** Serialize background migrations across products (bulk Get details safety). */
+let migrationQueue = Promise.resolve();
 
 /**
  * Triggers DO Spaces migration in background (non-blocking) for a given product ID
@@ -272,23 +337,49 @@ function migrateUrlsToDoSpacesInBackground(productId, images) {
 
   if (!needsMigration) return;
 
-  setImmediate(async () => {
-    try {
-      const mongoose = require("mongoose");
-      const { Product } = require("../models/Product");
+  const snapshot = images.slice();
+  migrationQueue = migrationQueue
+    .then(async () => {
+      try {
+        const { Product } = require("../models/Product");
 
-      const migrated = await migrateUrlsToDoSpaces(images);
-      if (JSON.stringify(migrated) !== JSON.stringify(images)) {
-        await Product.updateOne(
-          { _id: productId },
-          { $set: { images: migrated } }
+        const migrated = await migrateUrlsToDoSpaces(snapshot);
+        if (!migrated.length) {
+          console.warn(
+            `⚠️ Skipping DO Spaces write for ${productId} — migration yielded empty gallery (kept DB as-is)`
+          );
+          return;
+        }
+        // Never shrink the gallery to fewer slots than we started with unless every
+        // remaining URL is a successful Spaces CDN URL (true placeholder strip).
+        const allOnSpaces = migrated.every(
+          (u) => typeof u === "string" && u.includes("digitaloceanspaces.com")
         );
-        console.log(`✅ Background DO Spaces migration completed for product ${productId}`);
+        if (migrated.length < snapshot.length && !allOnSpaces) {
+          console.warn(
+            `⚠️ Skipping DO Spaces write for ${productId} — would shrink ${snapshot.length} → ${migrated.length} without full Spaces success`
+          );
+          return;
+        }
+        if (JSON.stringify(migrated) !== JSON.stringify(snapshot)) {
+          await Product.updateOne(
+            { _id: productId },
+            { $set: { images: migrated } }
+          );
+          console.log(
+            `✅ Background DO Spaces migration completed for product ${productId}`
+          );
+        }
+      } catch (err) {
+        console.error(
+          `❌ Background DO Spaces migration failed for product ${productId}:`,
+          err.message
+        );
       }
-    } catch (err) {
-      console.error(`❌ Background DO Spaces migration failed for product ${productId}:`, err.message);
-    }
-  });
+    })
+    .catch((err) => {
+      console.error(`❌ Migration queue error for ${productId}:`, err.message);
+    });
 }
 
 module.exports = {
