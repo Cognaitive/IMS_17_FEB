@@ -51,7 +51,7 @@ const MismatchReportModal = ({
         <div className="mismatch-report-header">
           <h3 id="mismatch-report-title">Report mismatch</h3>
           <p className="mismatch-report-sub">
-            Paste a competitor PDP (Tata / JIT / Helios / etc.) for{' '}
+            Paste a competitor PDP (Tata / JIT / Helios / Myntra / etc.) for{' '}
             <strong>{label}</strong>. We&apos;ll pull images
             {published ? ' (confirm before writing — live listing)' : ''}
             {published ? '' : ' and apply automatically'}.
@@ -66,7 +66,7 @@ const MismatchReportModal = ({
             id="mismatch-url"
             type="url"
             className="mismatch-report-input"
-            placeholder="https://luxury.tatacliq.com/… or justintime.in/…"
+            placeholder="https://www.myntra.com/… or justintime.in/…"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             required

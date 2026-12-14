@@ -7,9 +7,11 @@
  * (Node OK). Resolve order:
  *   1. options.officialUrl / CSV / REF_URLS
  *   2. Search API → series_slug + slug → PDP JSON
- *   3. Retailer chain: Just In Time → Helios
+ *   3. Retailer chain: Just In Time → Myntra → Helios
  *
  * First SKU: NJ0232-53X (TSUYOSA Shore). Helios PDP uses compact form NJ023253x.
+ * IMS often stores compact AO300904E while retailers use AO3009-04E — hyphen
+ * variants are generated for search / suggest.
  * Cert / warranty-card / WarrantyImage slides never forward (retailerImageHygiene).
  */
 
@@ -44,8 +46,8 @@ const SOURCE_OFFICIAL = "citizen";
 const SOURCE_JUSTINTIME = RETAILER_SOURCE.JUSTINTIME;
 const SOURCE_HELIOS = RETAILER_SOURCE.HELIOS;
 
-/** Official → JIT → Helios only (India retailer recover). */
-const CITIZEN_RETAILER_ORDER = ["justintime", "helios"];
+/** Official → JIT → Myntra → Helios (India retailer recover). */
+const CITIZEN_RETAILER_ORDER = ["justintime", "myntra", "helios"];
 
 const OFFICIAL_FAIL_CODES = new Set([
   "not_found",
@@ -55,7 +57,7 @@ const OFFICIAL_FAIL_CODES = new Set([
 ]);
 
 const SOFT_MISS_HINT =
-  "Citizen official missing; retailer chain missed — pass --jit-url / --helios-url or save fixtures/";
+  "Citizen official missing; retailer chain missed — pass --jit-url / --helios-url / --myntra-url or save fixtures/";
 
 const DEFAULT_MEDIA_BASE =
   "https://d3muc2kgcen4ha.cloudfront.net/storage";
@@ -70,6 +72,14 @@ const REF_URLS = {
 const JIT_REF_URLS = {
   NJ023253X:
     "https://justintime.in/products/citizen-tsuyosa-men-automatic-green-dial-analog-stainless-steel-watch-nj0232-53x",
+  AO300904E:
+    "https://justintime.in/products/citizen-men-quartz-black-dial-analog-leather-watch-ao3009-04e",
+};
+
+/** Known Myntra PDPs (compact → URL). */
+const MYNTRA_REF_URLS = {
+  AO300904E:
+    "https://www.myntra.com/watches/citizen/citizen-men-black-dual-dial-watch-ao3009-04e/1071198/buy",
 };
 
 /** Known Helios PDPs (compact → URL; Helios drops hyphens in slug). */
@@ -81,17 +91,39 @@ const HELIOS_REF_URLS = {
 let mediaBaseCache = null;
 let mediaBasePromise = null;
 
+/** Citizen retailer form: AO300904E → AO3009-04E, NJ023253X → NJ0232-53X. */
+function hyphenateCitizenCompact(compact) {
+  const c = String(compact || "")
+    .toUpperCase()
+    .replace(/[.\-_\s]/g, "");
+  if (!c) return [];
+  const out = [];
+  const m = c.match(/^([A-Z]+)(\d{4})(\d{2}[A-Z0-9])$/);
+  if (m) {
+    out.push(`${m[1]}${m[2]}-${m[3]}`);
+    out.push(`${m[1]}${m[2]} ${m[3]}`);
+  }
+  return out;
+}
+
 function normalizeSku(raw) {
   const original = String(raw || "").trim();
   const compact = original.toUpperCase().replace(/[.\-_\s]/g, "");
-  const dashed = original.toUpperCase().replace(/[._\s]+/g, "-");
+  const dashedRaw = original.toUpperCase().replace(/[._\s]+/g, "-");
+  const hyphenated = hyphenateCitizenCompact(compact);
+  const dashed =
+    hyphenated[0] ||
+    (dashedRaw !== compact ? dashedRaw : compact);
   const styleCandidates = [
-    ...new Set([compact, original, dashed].filter(Boolean)),
+    ...new Set(
+      [compact, original, dashedRaw, dashed, ...hyphenated].filter(Boolean)
+    ),
   ];
   return {
     compact,
     ims: compact,
-    style: compact,
+    style: dashed || compact,
+    dashed: dashed || compact,
     original,
     typoFrom: null,
     nearMatchMethod: null,
@@ -441,6 +473,12 @@ function retailerOptions(sku, options = {}) {
       ...HELIOS_REF_URLS,
       ...(options.heliosRefUrls || {}),
     },
+    myntraUrl:
+      options.myntraUrl || MYNTRA_REF_URLS[normalized.compact] || null,
+    myntraRefUrls: {
+      ...MYNTRA_REF_URLS,
+      ...(options.myntraRefUrls || {}),
+    },
     fixtureDir:
       options.fixtureDir || path.join(__dirname, "..", "fixtures"),
   };
@@ -473,34 +511,119 @@ function fixtureJsonPathForSku(fixtureDir, sku) {
 
 async function searchOfficial(sku, options = {}) {
   const normalized = normalizeSku(sku);
-  const q = encodeURIComponent(normalized.original || normalized.compact);
-  const url = `${API_BASE}/products/search/?q=${q}`;
-  const res = await fetchText(url, {
-    timeoutMs: options.timeoutMs || 30000,
-    headers: { Accept: "application/json" },
-  });
-  if (!res.ok || !res.text) return null;
-  let data;
-  try {
-    data = JSON.parse(res.text);
-  } catch {
-    return null;
-  }
-  const results = data.results || [];
-  for (const row of results) {
-    if (
-      skuInHaystack(
+  const queries = [
+    ...new Set(
+      [
+        normalized.dashed,
+        normalized.original,
         normalized.compact,
-        row.name,
-        row.slug,
-        row.title,
-        row.series_slug
-      )
-    ) {
-      return row;
+        ...normalized.styleCandidates,
+      ]
+        .filter(Boolean)
+        .map((q) => String(q).trim())
+    ),
+  ];
+  for (const qRaw of queries) {
+    const q = encodeURIComponent(qRaw);
+    const url = `${API_BASE}/products/search/?q=${q}`;
+    const res = await fetchText(url, {
+      timeoutMs: options.timeoutMs || 30000,
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok || !res.text) continue;
+    let data;
+    try {
+      data = JSON.parse(res.text);
+    } catch {
+      continue;
+    }
+    const results = data.results || [];
+    for (const row of results) {
+      if (
+        skuInHaystack(
+          normalized.compact,
+          row.name,
+          row.slug,
+          row.title,
+          row.series_slug
+        )
+      ) {
+        return row;
+      }
+    }
+    if (results[0]) return results[0];
+  }
+  return null;
+}
+
+async function listSeriesSlugs(options = {}) {
+  try {
+    const res = await fetchText(`${API_BASE}/series/`, {
+      timeoutMs: options.timeoutMs || 15000,
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok || !res.text) return [];
+    const data = JSON.parse(res.text);
+    const rows = data.results || data || [];
+    if (!Array.isArray(rows)) return [];
+    return rows
+      .map((r) => String(r.slug || r.series_slug || "").toLowerCase())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+async function guessOfficialBySlug(sku, options = {}) {
+  const normalized = normalizeSku(sku);
+  const slugs = [
+    ...new Set(
+      [normalized.dashed, ...normalized.styleCandidates]
+        .filter(Boolean)
+        .map((s) =>
+          String(s)
+            .toLowerCase()
+            .replace(/[.\s_]+/g, "-")
+            .replace(/-+/g, "-")
+        )
+    ),
+  ];
+  const series =
+    (await listSeriesSlugs(options)).slice(0, 12) ||
+    [];
+  const seriesList = series.length
+    ? series
+    : ["mechanical", "eco-drive", "quartz", "promaster", "series-8"];
+  for (const productSlug of slugs.slice(0, 4)) {
+    for (const seriesSlug of seriesList) {
+      try {
+        const payload = await fetchOfficialPayload(
+          seriesSlug,
+          productSlug,
+          options
+        );
+        if (
+          skuInHaystack(
+            normalized.compact,
+            payload.name,
+            payload.slug,
+            payload.title,
+            payload.series_slug
+          )
+        ) {
+          return {
+            seriesSlug,
+            productSlug,
+            url: `${SITE_ORIGIN}/products/${seriesSlug}/${productSlug}`,
+            via: "slug_guess",
+          };
+        }
+      } catch {
+        /* next */
+      }
     }
   }
-  return results[0] || null;
+  return null;
 }
 
 async function resolveProductUrl(sku, options = {}) {
@@ -527,7 +650,7 @@ async function resolveProductUrl(sku, options = {}) {
       via: "search_api",
     };
   }
-  return null;
+  return guessOfficialBySlug(sku, options);
 }
 
 async function fetchOfficialPayload(seriesSlug, productSlug, options = {}) {
@@ -637,6 +760,7 @@ async function enrichSku(sku, options = {}) {
     options.justInTimeOnly ||
     options.jitOnly ||
     options.heliosOnly ||
+    options.myntraOnly ||
     options.collectiveOnly ||
     options.tataCliqOnly ||
     options.tgtLuxeOnly ||
@@ -726,6 +850,7 @@ module.exports = {
   CITIZEN_RETAILER_ORDER,
   REF_URLS,
   JIT_REF_URLS,
+  MYNTRA_REF_URLS,
   HELIOS_REF_URLS,
   normalizeSku,
   skuMatchKeys,
