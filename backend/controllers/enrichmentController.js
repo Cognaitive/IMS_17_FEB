@@ -77,6 +77,39 @@ const FIXTURES_DIR = (() => {
   return candidates[0];
 })();
 
+/** Overall live-scrape budget (official + retailer cascade must finish inside this). */
+const LIVE_SCRAPE_BUDGET_MS = Number(process.env.ENRICH_LIVE_BUDGET_MS) || 35000;
+/** Per HTTP fetch inside a scrape (Longines sitemap/PDP/retailers). */
+const LIVE_SCRAPE_FETCH_MS = Number(process.env.ENRICH_LIVE_FETCH_MS) || 12000;
+
+function withTimeout(promise, ms, label = "operation") {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(
+        `${label} timed out after ${Math.round(ms / 1000)}s`
+      );
+      err.code = "ETIMEDOUT";
+      reject(err);
+    }, ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function liveEnrichSku(enrichSku, sku, extra = {}) {
+  return withTimeout(
+    enrichSku(sku, {
+      fixtureDir: FIXTURES_DIR,
+      preferFixture: true,
+      timeoutMs: LIVE_SCRAPE_FETCH_MS,
+      retries: 0,
+      ...extra,
+    }),
+    LIVE_SCRAPE_BUDGET_MS,
+    "live scrape"
+  );
+}
+
 const BALMAIN_BATCH_PRODUCTS_PATH = path.join(
   ENRICHMENT_OUTPUT,
   "balmain-batch/products.json"
@@ -1081,7 +1114,19 @@ async function resolveBalmainEnrichmentRecord(sku, { liveScrape = false } = {}) 
   if (!liveScrape) {
     return { record: null, source: "miss", reason: "SKU not in balmain-batch cache" };
   }
-  const scraped = await balmain.enrichSku(sku, {});
+  let scraped;
+  try {
+    scraped = await liveEnrichSku(balmain.enrichSku, sku, {
+      fixtureDir: undefined,
+      preferFixture: false,
+    });
+  } catch (err) {
+    return {
+      record: null,
+      source: "live-scrape",
+      reason: err?.message || "live scrape failed",
+    };
+  }
   if (!scraped || scraped.status !== "ok") {
     return {
       record: null,
@@ -1114,10 +1159,16 @@ async function resolveTitanEnrichmentRecord(sku, { liveScrape = false } = {}) {
   }
   // Cloudflare often blocks Node — prefer fixture when present, else live
   // enrichSku: fixture → official → near-match → retailers → catalog CDN
-  const scraped = await titan.enrichSku(sku, {
-    fixtureDir: FIXTURES_DIR,
-    preferFixture: true,
-  });
+  let scraped;
+  try {
+    scraped = await liveEnrichSku(titan.enrichSku, sku);
+  } catch (err) {
+    return {
+      record: null,
+      source: "live-scrape",
+      reason: err?.message || "live scrape failed",
+    };
+  }
   if (!scraped || scraped.status !== "ok") {
     const raw =
       scraped?.reason || scraped?.status || "live scrape failed";
@@ -1161,10 +1212,16 @@ async function resolveTimexEnrichmentRecord(sku, { liveScrape = false } = {}) {
         : "SKU not in timex-batch / timex-* cache",
     };
   }
-  const scraped = await timex.enrichSku(sku, {
-    fixtureDir: FIXTURES_DIR,
-    preferFixture: true,
-  });
+  let scraped;
+  try {
+    scraped = await liveEnrichSku(timex.enrichSku, sku);
+  } catch (err) {
+    return {
+      record: null,
+      source: "live-scrape",
+      reason: err?.message || "live scrape failed",
+    };
+  }
   if (!scraped || scraped.status !== "ok") {
     return {
       record: null,
@@ -1203,15 +1260,24 @@ async function resolveSimpleBrandRecord(
       reason: `SKU not in ${missLabel} cache`,
     };
   }
-  const scraped = await enrichSku(sku, {
-    fixtureDir: FIXTURES_DIR,
-    preferFixture: true,
-  });
+  let scraped;
+  try {
+    scraped = await liveEnrichSku(enrichSku, sku);
+  } catch (err) {
+    return {
+      record: null,
+      source: "live-scrape",
+      reason: err?.message || "live scrape failed",
+    };
+  }
   if (!scraped || scraped.status !== "ok") {
     return {
       record: null,
       source: scraped?.fetchMode === "fixture" ? "fixture-scrape" : "live-scrape",
       reason: scraped?.reason || scraped?.status || "live scrape failed",
+      ...(scraped?.retailerAttempts
+        ? { retailerAttempts: scraped.retailerAttempts }
+        : {}),
     };
   }
   return {
@@ -1468,10 +1534,21 @@ async function pullBrandEnrichment(req, res, {
     const { incoming, genderInfo, fieldMapped, fieldUnmapped } =
       prepareIncoming(resolved.record);
     const existing = product.toObject();
-    // Broken/unreachable galleries count as empty so scrape can refill
-    const { usable: existingUsableUrls } = await filterUsableImageUrls(
-      collectImageUrls(existing)
-    );
+    // Broken/unreachable galleries count as empty so scrape can refill.
+    // Cap probe time so DO hangs don't stall Get details after a good scrape.
+    let existingUsableUrls;
+    try {
+      const probed = await withTimeout(
+        filterUsableImageUrls(collectImageUrls(existing), {
+          timeoutMs: 4000,
+        }),
+        10000,
+        "gallery probe"
+      );
+      existingUsableUrls = probed.usable;
+    } catch {
+      existingUsableUrls = [];
+    }
     const merge = mergeProductFields(existing, incoming, {
       forceOverwrite,
       existingUsableUrls,

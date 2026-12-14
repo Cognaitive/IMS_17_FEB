@@ -292,11 +292,12 @@ const Dashboard = () => {
       )
     }
     const noteBlock = notes.length ? `\n\n${notes.join('\n')}` : ''
-    // Cap parallelism so live scrapes + DO Spaces don't 503 under bulk load.
-    const BULK_ENRICH_CONCURRENCY = 6
+    // Parallel live scrapes; each request has a hard timeout so slow Longines
+    // chains cannot block the whole pool forever.
+    const BULK_ENRICH_CONCURRENCY = 8
     if (
       !window.confirm(
-        `Get details for ${targets.length} product(s)?\n\nRuns up to ${BULK_ENRICH_CONCURRENCY} at a time (live scrape). Does not publish.${noteBlock}`
+        `Get details for ${targets.length} product(s)?\n\nRuns up to ${BULK_ENRICH_CONCURRENCY} at a time (live scrape, ~45s timeout each). Does not publish.${noteBlock}`
       )
     ) {
       return
@@ -307,13 +308,24 @@ const Dashboard = () => {
     let unchanged = 0
     let fail = 0
     let done = 0
+    let timedOut = 0
     const failures = []
     const inFlight = new Map()
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+    const isTimeoutErr = (err) => {
+      const code = err?.code
+      const msg = String(err?.message || '')
+      return (
+        code === 'ECONNABORTED' ||
+        code === 'ETIMEDOUT' ||
+        err?.name === 'CanceledError' ||
+        /timeout/i.test(msg)
+      )
+    }
     const isRetryable = (err) => {
+      if (isTimeoutErr(err)) return false
       const status = err?.response?.status
-      if (!err?.response) return true // network / CORS / timeout
-      return status >= 500
+      return status === 502 || status === 503
     }
     const publishProgress = () => {
       const current = [...inFlight.values()].slice(0, 4).join(', ')
@@ -322,12 +334,14 @@ const Dashboard = () => {
         label: 'Get details',
         done,
         total: targets.length,
+        inFlight: inFlight.size,
+        timedOut,
         current: current || undefined,
       })
     }
     const enrichOne = async (product) => {
       const skuLabel = product.sku || product._id
-      const maxAttempts = 3
+      const maxAttempts = 2
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
           const res = await pullProductEnrichment(product._id, {
@@ -345,8 +359,10 @@ const Dashboard = () => {
             continue
           }
           fail += 1
-          const reason =
-            err?.response?.data?.message || err?.message || 'failed'
+          if (isTimeoutErr(err)) timedOut += 1
+          const reason = isTimeoutErr(err)
+            ? 'timed out'
+            : err?.response?.data?.message || err?.message || 'failed'
           failures.push(`${skuLabel}: ${reason}`)
           return
         }

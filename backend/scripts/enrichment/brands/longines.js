@@ -721,7 +721,7 @@ async function loadSitemapIndex(options = {}) {
       try {
         const res = await fetchText(sitemapUrl, {
           timeoutMs: options.timeoutMs || 60000,
-          retries: 1,
+          retries: options.retries != null ? options.retries : 1,
         });
         if (!res.ok || !res.text) continue;
         const locs = [
@@ -830,7 +830,10 @@ async function fetchProductHtml(sku, options = {}) {
 
   let res;
   try {
-    res = await fetchText(url, { timeoutMs: options.timeoutMs || 45000 });
+    res = await fetchText(url, {
+      timeoutMs: options.timeoutMs || 45000,
+      retries: options.retries != null ? options.retries : 2,
+    });
   } catch (err) {
     const fp = fixturePathForSku(options.fixtureDir, sku);
     if (fp) return readFixtureHtml(fp, options.officialUrl || url);

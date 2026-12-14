@@ -70,12 +70,18 @@ export const pullTimexEnrichment = async (id, options = {}) => {
   return response.data
 }
 
+/** Hard client budget so bulk Get details cannot hang forever on slow scrapes (e.g. Longines). */
+export const ENRICH_REQUEST_TIMEOUT_MS = 45000
+
 /**
  * Pull enrichment by product brand (Balmain / Titan / Timex / Tissot / Fossil / Casio / Seiko / Longines / Rado / Emporio Armani).
  * Prefer this for the unified "Get details" button.
  */
 export const pullProductEnrichment = async (id, options = {}) => {
-  const response = await api.post(`/products/${id}/enrich`, options)
+  const { timeoutMs = ENRICH_REQUEST_TIMEOUT_MS, ...body } = options
+  const response = await api.post(`/products/${id}/enrich`, body, {
+    timeout: timeoutMs,
+  })
   return response.data
 }
 

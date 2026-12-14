@@ -162,10 +162,17 @@ const MobileSelectionBar = ({
     )
   }
 
-  const progressLabel =
-    bulkProgress && bulkProgress.total > 0
-      ? `${bulkProgress.done}/${bulkProgress.total}`
-      : null
+  const progressLabel = (() => {
+    if (!bulkProgress || !(bulkProgress.total > 0)) return null
+    const bits = [`${bulkProgress.done}/${bulkProgress.total}`]
+    if (bulkProgress.inFlight > 0) {
+      bits.push(`${bulkProgress.inFlight} in flight`)
+    }
+    if (bulkProgress.timedOut > 0) {
+      bits.push(`${bulkProgress.timedOut} timed out`)
+    }
+    return bits.join(' · ')
+  })()
 
   return (
     <div className="mobile-selection-bar">

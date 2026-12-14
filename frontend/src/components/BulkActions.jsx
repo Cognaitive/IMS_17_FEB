@@ -64,12 +64,20 @@ const BulkActions = ({
     setCategoryValue('')
   }
 
-  const progressLabel =
-    bulkProgress && bulkProgress.total > 0
-      ? `${bulkProgress.label || 'Working'} ${bulkProgress.done}/${bulkProgress.total}${
-          bulkProgress.current ? ` · ${bulkProgress.current}` : ''
-        }`
-      : null
+  const progressLabel = (() => {
+    if (!bulkProgress || !(bulkProgress.total > 0)) return null
+    const bits = [
+      `${bulkProgress.label || 'Working'} ${bulkProgress.done}/${bulkProgress.total}`,
+    ]
+    if (bulkProgress.inFlight > 0) {
+      bits.push(`${bulkProgress.inFlight} in flight`)
+    }
+    if (bulkProgress.timedOut > 0) {
+      bits.push(`${bulkProgress.timedOut} timed out`)
+    }
+    if (bulkProgress.current) bits.push(bulkProgress.current)
+    return bits.join(' · ')
+  })()
 
   return (
     <div className="bulk-actions-toolbar">
