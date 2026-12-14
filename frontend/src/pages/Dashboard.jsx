@@ -292,9 +292,11 @@ const Dashboard = () => {
       )
     }
     const noteBlock = notes.length ? `\n\n${notes.join('\n')}` : ''
+    // Cap parallelism so live scrapes + DO Spaces don't 503 under bulk load.
+    const BULK_ENRICH_CONCURRENCY = 6
     if (
       !window.confirm(
-        `Get details for ${targets.length} product(s)?\n\nRuns one-by-one (live scrape). Does not publish.${noteBlock}`
+        `Get details for ${targets.length} product(s)?\n\nRuns up to ${BULK_ENRICH_CONCURRENCY} at a time (live scrape). Does not publish.${noteBlock}`
       )
     ) {
       return
@@ -304,50 +306,70 @@ const Dashboard = () => {
     let ok = 0
     let unchanged = 0
     let fail = 0
+    let done = 0
     const failures = []
-    const BULK_ENRICH_GAP_MS = 600
+    const inFlight = new Map()
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-    try {
-      for (let i = 0; i < targets.length; i++) {
-        const product = targets[i]
-        const skuLabel = product.sku || product._id
-        setBulkProgress({
-          type: 'enrich',
-          label: 'Get details',
-          done: i,
-          total: targets.length,
-          current: skuLabel,
-        })
+    const isRetryable = (err) => {
+      const status = err?.response?.status
+      if (!err?.response) return true // network / CORS / timeout
+      return status >= 500
+    }
+    const publishProgress = () => {
+      const current = [...inFlight.values()].slice(0, 4).join(', ')
+      setBulkProgress({
+        type: 'enrich',
+        label: 'Get details',
+        done,
+        total: targets.length,
+        current: current || undefined,
+      })
+    }
+    const enrichOne = async (product) => {
+      const skuLabel = product.sku || product._id
+      const maxAttempts = 3
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
           const res = await pullProductEnrichment(product._id, {
             liveScrape: true,
           })
           const fillCount =
             res?.data?.fillCount ?? res?.data?.fill?.length ?? 0
-          if (fillCount > 0) {
-            ok += 1
-          } else {
-            unchanged += 1
-          }
-          // Refresh list after each success so thumbnails/titles appear as we go
+          if (fillCount > 0) ok += 1
+          else unchanged += 1
           queryClient.invalidateQueries({ queryKey: productKeys.lists() })
+          return
         } catch (err) {
+          if (attempt < maxAttempts && isRetryable(err)) {
+            await sleep(400 * attempt)
+            continue
+          }
           fail += 1
           const reason =
             err?.response?.data?.message || err?.message || 'failed'
           failures.push(`${skuLabel}: ${reason}`)
-        }
-        setBulkProgress({
-          type: 'enrich',
-          label: 'Get details',
-          done: i + 1,
-          total: targets.length,
-          current: skuLabel,
-        })
-        if (i < targets.length - 1) {
-          await sleep(BULK_ENRICH_GAP_MS)
+          return
         }
       }
+    }
+    try {
+      let nextIndex = 0
+      const workerCount = Math.min(BULK_ENRICH_CONCURRENCY, targets.length)
+      const workers = Array.from({ length: workerCount }, async () => {
+        while (true) {
+          const i = nextIndex++
+          if (i >= targets.length) return
+          const product = targets[i]
+          const skuLabel = product.sku || product._id
+          inFlight.set(product._id, skuLabel)
+          publishProgress()
+          await enrichOne(product)
+          inFlight.delete(product._id)
+          done += 1
+          publishProgress()
+        }
+      })
+      await Promise.all(workers)
       queryClient.invalidateQueries({ queryKey: productKeys.lists() })
       const parts = [`${ok} filled`]
       if (unchanged) parts.push(`${unchanged} already complete`)
