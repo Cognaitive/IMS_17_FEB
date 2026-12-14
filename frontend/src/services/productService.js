@@ -70,8 +70,12 @@ export const pullTimexEnrichment = async (id, options = {}) => {
   return response.data
 }
 
-/** Hard client budget so bulk Get details cannot hang forever on slow scrapes (e.g. Longines). */
-export const ENRICH_REQUEST_TIMEOUT_MS = 45000
+/**
+ * Hard client budget so bulk Get details cannot hang forever on slow scrapes.
+ * Longines official PDP allows ~28s/fetch and ~40s overall server budget — keep
+ * the axios ceiling above that (+ gallery probe) without removing fail-fast.
+ */
+export const ENRICH_REQUEST_TIMEOUT_MS = 55000
 
 /**
  * Pull enrichment by product brand (Balmain / Titan / Timex / Tissot / Fossil / Casio / Seiko / Longines / Rado / Emporio Armani).

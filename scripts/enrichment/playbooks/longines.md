@@ -7,6 +7,7 @@
   - Layout: `L` + 1 + 3 + 1 + 2 + 1 → `L8.115.4.71.6`
   - URL slug ends with dashed form: `…-l8-115-4-71-6`
 - Resolve: `REF_URLS` → warm `en-in` / `en-us` / global `sitemap/products.xml` (dashed SKU) → slug probe `en-in/p/…-{dashed}` when sitemap stale.
+- Get details: Longines live path uses ~28s/fetch and ~40s overall (env `ENRICH_LONGINES_FETCH_MS` / `ENRICH_LONGINES_BUDGET_MS`); other brands stay on global 12s/35s. Official PDP fetch floors at 28s so REF hits are not AbortError’d.
 - Specs: `__NEXT_DATA__` fallback `ProductPageDocument` + `ProductPageAdditionalDocument` + `ProductAttributes` option labels. JSON-LD Product as fallback.
 - Images: `api.ecom.longines.com/media/catalog/product/…` (hero + media_gallery). Skip placeholders. Retailer galleries strip certificate / authenticity slides.
 - Field normalization: shared `lib/normalize.js` (e.g. Opaline Ivory→Ivory; 3 bar→`30m (3 ATM)`; Quartz; Stainless Steel).
@@ -17,6 +18,7 @@
 ### Known official REF
 
 - **L38371229** / `L3.837.1.22.9` / `l3-837-1-22-9` → https://www.longines.com/en-in/p/watch-conquest-chronograph-l3-837-1-22-9
+- **L52554706** / `L5.255.4.70.6` / `l5-255-4-70-6` → https://www.longines.com/en-in/p/watch-longines-dolcevita-l5-255-4-70-6
 - **L81154716** / `L8.115.4.71.6` → https://www.longines.com/en-in/p/watch-longines-primaluna-l8-115-4-71-6
 
 ## India retailer fallback (official miss only)

@@ -297,7 +297,7 @@ const Dashboard = () => {
     const BULK_ENRICH_CONCURRENCY = 8
     if (
       !window.confirm(
-        `Get details for ${targets.length} product(s)?\n\nRuns up to ${BULK_ENRICH_CONCURRENCY} at a time (live scrape, ~45s timeout each). Does not publish.${noteBlock}`
+        `Get details for ${targets.length} product(s)?\n\nRuns up to ${BULK_ENRICH_CONCURRENCY} at a time (live scrape, ~55s timeout each). Does not publish.${noteBlock}`
       )
     ) {
       return

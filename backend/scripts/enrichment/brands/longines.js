@@ -84,10 +84,13 @@ for (const [typo, correct] of Object.entries(SKU_TYPO_MAP)) {
 /**
  * Known official PDPs (compact → en-in url_key).
  * Compact L38371229 ↔ dotted L3.837.1.22.9 ↔ dashed l3-837-1-22-9.
+ * Compact L52554706 ↔ dotted L5.255.4.70.6 ↔ dashed l5-255-4-70-6.
  */
 const REF_URLS = {
   L38371229:
     "https://www.longines.com/en-in/p/watch-conquest-chronograph-l3-837-1-22-9",
+  L52554706:
+    "https://www.longines.com/en-in/p/watch-longines-dolcevita-l5-255-4-70-6",
   L81154716:
     "https://www.longines.com/en-in/p/watch-longines-primaluna-l8-115-4-71-6",
 };
@@ -921,18 +924,32 @@ async function fetchProductHtml(sku, options = {}) {
     );
   }
 
+  // Official HTML is heavy; floor above the global 12s live-scrape fetch budget
+  // so AbortController does not kill REF-resolved PDPs mid-download.
+  const OFFICIAL_FETCH_FLOOR_MS = 28000;
+  const officialTimeoutMs = Math.max(
+    options.timeoutMs || 45000,
+    OFFICIAL_FETCH_FLOOR_MS
+  );
+
   let res;
   try {
     res = await fetchText(url, {
-      timeoutMs: options.timeoutMs || 45000,
+      timeoutMs: officialTimeoutMs,
       retries: options.retries != null ? options.retries : 2,
     });
   } catch (err) {
     const fp = fixturePathForSku(options.fixtureDir, sku);
     if (fp) return readFixtureHtml(fp, options.officialUrl || url);
+    const aborted =
+      err?.name === "AbortError" || /aborted/i.test(String(err?.message || ""));
     throw Object.assign(
-      new Error(`fetch_failed: ${err.message} for ${url}`),
-      { code: "fetch_failed", sourceUrl: url }
+      new Error(
+        aborted
+          ? `fetch_failed: This operation was aborted for ${url}`
+          : `fetch_failed: ${err.message} for ${url}`
+      ),
+      { code: "fetch_failed", sourceUrl: url, aborted: Boolean(aborted) }
     );
   }
 

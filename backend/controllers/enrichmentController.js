@@ -79,8 +79,16 @@ const FIXTURES_DIR = (() => {
 
 /** Overall live-scrape budget (official + retailer cascade must finish inside this). */
 const LIVE_SCRAPE_BUDGET_MS = Number(process.env.ENRICH_LIVE_BUDGET_MS) || 35000;
-/** Per HTTP fetch inside a scrape (Longines sitemap/PDP/retailers). */
+/** Per HTTP fetch inside a scrape (default for most brands). */
 const LIVE_SCRAPE_FETCH_MS = Number(process.env.ENRICH_LIVE_FETCH_MS) || 12000;
+/**
+ * Longines.com PDP HTML regularly exceeds the global 12s fetch budget (AbortError).
+ * Keep global budgets for other brands; only the Longines path uses these.
+ */
+const LONGINES_LIVE_FETCH_MS =
+  Number(process.env.ENRICH_LONGINES_FETCH_MS) || 28000;
+const LONGINES_LIVE_BUDGET_MS =
+  Number(process.env.ENRICH_LONGINES_BUDGET_MS) || 40000;
 
 function withTimeout(promise, ms, label = "operation") {
   let timer;
@@ -97,15 +105,18 @@ function withTimeout(promise, ms, label = "operation") {
 }
 
 async function liveEnrichSku(enrichSku, sku, extra = {}) {
+  const budgetMs =
+    extra.budgetMs != null ? Number(extra.budgetMs) : LIVE_SCRAPE_BUDGET_MS;
+  const { budgetMs: _budgetMs, ...enrichExtra } = extra;
   return withTimeout(
     enrichSku(sku, {
       fixtureDir: FIXTURES_DIR,
       preferFixture: true,
       timeoutMs: LIVE_SCRAPE_FETCH_MS,
       retries: 0,
-      ...extra,
+      ...enrichExtra,
     }),
-    LIVE_SCRAPE_BUDGET_MS,
+    budgetMs,
     "live scrape"
   );
 }
@@ -1243,6 +1254,7 @@ async function resolveSimpleBrandRecord(
     keyFn,
     enrichSku,
     missLabel,
+    liveOpts = {},
   }
 ) {
   const batch = loadBatch();
@@ -1262,7 +1274,7 @@ async function resolveSimpleBrandRecord(
   }
   let scraped;
   try {
-    scraped = await liveEnrichSku(enrichSku, sku);
+    scraped = await liveEnrichSku(enrichSku, sku, liveOpts);
   } catch (err) {
     return {
       record: null,
@@ -1338,6 +1350,13 @@ async function resolveLonginesEnrichmentRecord(sku, opts = {}) {
     keyFn: longinesSkuKey,
     enrichSku: longines.enrichSku,
     missLabel: "longines-batch / longines-*",
+    // Official PDP HTML often needs >12s; keep other brands on global 12s/35s.
+    liveOpts: {
+      timeoutMs: LONGINES_LIVE_FETCH_MS,
+      budgetMs: LONGINES_LIVE_BUDGET_MS,
+      retries: 0,
+      skipRetailerFallback: false,
+    },
   });
 }
 
