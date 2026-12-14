@@ -9,15 +9,18 @@
  *
  * Resolve order:
  *   1. options.officialUrl / CSV official_url
- *   2. In-memory sitemap index (en-in → en-us → global products.xml) by dashed SKU
- *   3. Heuristic /p/…-{dashed} guess (rarely works without collection slug)
- *   4. Fixtures under fixtures/longines-{compact}.html
- *   5. On official miss: The Collective → Tata Cliq Luxury → TGT Luxe
+ *   2. REF_URLS (compact → en-in PDP; covers sitemap-stale SKUs)
+ *   3. In-memory sitemap index (en-in → en-us → global products.xml) by dashed SKU
+ *   4. Slug probe: en-in /p/…-{dashed} candidates (REF + watch-longines-{dashed})
+ *   5. Fixtures under fixtures/longines-{compact}.html
+ *   6. On official miss: The Collective → Tata Cliq Luxury → TGT Luxe
  *      (India retailers; Shopify search/products.json for TGT)
  *
  * Specs + images from __NEXT_DATA__ fallback (ProductPageDocument +
  * ProductPageAdditionalDocument + ProductAttributes). JSON-LD as fallback.
  * Prefer longines.com / api.ecom.longines.com first. No Ethos. No auto-publish.
+ * Retailer ok-path strips certificate / authenticity slides (same hygiene as
+ * lib/retailerFallback.js).
  */
 
 const path = require("path");
@@ -33,6 +36,7 @@ const {
 const {
   enrichFromTgtLuxe,
 } = require("../lib/tgtluxe");
+const { auditProductImages } = require("../lib/retailerImageHygiene");
 const {
   normalizeProductFields,
   normalizeCaseSize,
@@ -76,6 +80,17 @@ for (const [typo, correct] of Object.entries(SKU_TYPO_MAP)) {
   if (!SKU_TYPO_ALIASES[c]) SKU_TYPO_ALIASES[c] = [];
   SKU_TYPO_ALIASES[c].push(String(typo).toUpperCase());
 }
+
+/**
+ * Known official PDPs (compact → en-in url_key).
+ * Compact L38371229 ↔ dotted L3.837.1.22.9 ↔ dashed l3-837-1-22-9.
+ */
+const REF_URLS = {
+  L38371229:
+    "https://www.longines.com/en-in/p/watch-conquest-chronograph-l3-837-1-22-9",
+  L81154716:
+    "https://www.longines.com/en-in/p/watch-longines-primaluna-l8-115-4-71-6",
+};
 
 /** Known Collective PDPs when RR/search is flaky (compact → URL). */
 const COLLECTIVE_REF_URLS = {
@@ -710,8 +725,82 @@ function mapProduct(html, skuInput, sourceUrl) {
   });
 }
 
+function preferEnInPdp(url) {
+  const u = String(url || "");
+  if (!u) return u;
+  if (!/\/en-[a-z]{2}\//i.test(u)) {
+    return u.replace(`${SITE_ORIGIN}/p/`, `${SITE_ORIGIN}/${LOCALE}/p/`);
+  }
+  if (!new RegExp(`/${LOCALE}/`, "i").test(u)) {
+    return u.replace(/\/en-[a-z]{2}\//i, `/${LOCALE}/`);
+  }
+  return u;
+}
+
+function refUrlForSku(sku, options = {}) {
+  const n = normalizeSku(sku);
+  const map = { ...REF_URLS, ...(options.refUrls || {}) };
+  return map[n.compact] || null;
+}
+
+/** Candidate en-in PDP URLs whose url_key ends with dashed SKU. */
+function slugCandidateUrls(sku, options = {}) {
+  const n = normalizeSku(sku);
+  const urls = [];
+  const ref = refUrlForSku(sku, options);
+  if (ref) urls.push(preferEnInPdp(ref));
+  // Common Magento url_key shapes when collection slug is unknown
+  urls.push(`${SITE_ORIGIN}/${LOCALE}/p/watch-longines-${n.dashed}`);
+  urls.push(`${SITE_ORIGIN}/${LOCALE}/p/watch-${n.dashed}`);
+  return [...new Set(urls.filter(Boolean))];
+}
+
+function htmlLooksLikeLonginesPdp(html, sku) {
+  const t = String(html || "");
+  if (t.length < 2000) return false;
+  if (!/__NEXT_DATA__/i.test(t) && !/application\/ld\+json/i.test(t)) {
+    return false;
+  }
+  const n = normalizeSku(sku);
+  const hay = t.toUpperCase().replace(/[.\-_\s]/g, "");
+  if (hay.includes(n.compact)) return true;
+  if (t.includes(n.dotted)) return true;
+  if (new RegExp(n.dashed.replace(/-/g, "[-.]"), "i").test(t)) return true;
+  return false;
+}
+
+/**
+ * When sitemap is stale/empty, probe en-in /p/{slug}-{dashed} candidates.
+ * Reject soft-redirects to the locale home (non-/p/ final URL).
+ */
+async function probeSlugPdpUrl(sku, options = {}) {
+  const n = normalizeSku(sku);
+  const dashRe = new RegExp(`${n.dashed.replace(/-/g, "[-.]")}\\s*$`, "i");
+  for (const url of slugCandidateUrls(sku, options)) {
+    try {
+      const res = await fetchText(url, {
+        timeoutMs: options.timeoutMs || 45000,
+        retries: 0,
+      });
+      if (!res.ok || !res.text) continue;
+      const finalUrl = res.url || url;
+      if (!/\/p\//i.test(finalUrl)) continue;
+      if (!dashRe.test(finalUrl.split("?")[0]) && !htmlLooksLikeLonginesPdp(res.text, sku)) {
+        continue;
+      }
+      if (!htmlLooksLikeLonginesPdp(res.text, sku)) continue;
+      return preferEnInPdp(finalUrl.split("?")[0]);
+    } catch {
+      /* try next candidate */
+    }
+  }
+  return null;
+}
+
 async function loadSitemapIndex(options = {}) {
-  if (sitemapIndex && !options.forceReload) return sitemapIndex;
+  if (sitemapIndex && sitemapIndex.size > 0 && !options.forceReload) {
+    return sitemapIndex;
+  }
   if (sitemapIndexPromise && !options.forceReload) return sitemapIndexPromise;
 
   sitemapIndexPromise = (async () => {
@@ -739,7 +828,10 @@ async function loadSitemapIndex(options = {}) {
         /* try next sitemap */
       }
     }
-    sitemapIndex = map;
+    // Do not permanently cache an empty index (failed fetch) — allow retry
+    if (map.size > 0) sitemapIndex = map;
+    else sitemapIndex = null;
+    sitemapIndexPromise = null;
     return map;
   })();
 
@@ -749,32 +841,33 @@ async function loadSitemapIndex(options = {}) {
 async function resolveProductUrl(sku, options = {}) {
   if (options.officialUrl) return options.officialUrl;
   const n = normalizeSku(sku);
-  if (options.refUrls && options.refUrls[n.compact]) {
-    return options.refUrls[n.compact];
+
+  const ref = refUrlForSku(sku, options);
+  if (ref) return preferEnInPdp(ref);
+
+  let index = await loadSitemapIndex(options);
+  let hit = index.get(n.dashed);
+  if (!hit && index.size === 0 && !options.forceReload) {
+    index = await loadSitemapIndex({ ...options, forceReload: true });
+    hit = index.get(n.dashed);
+  }
+  if (hit) return preferEnInPdp(hit);
+
+  // Sitemap miss / stale: probe slug from dashed SKU on en-in path
+  if (!options.skipSlugProbe) {
+    const probed = await probeSlugPdpUrl(sku, options);
+    if (probed) return probed;
   }
 
-  const index = await loadSitemapIndex(options);
-  const hit = index.get(n.dashed);
-  if (hit) {
-    // Prefer en-in host path when locale-less URL given
-    if (!/\/en-[a-z]{2}\//i.test(hit)) {
-      return hit.replace(
-        `${SITE_ORIGIN}/p/`,
-        `${SITE_ORIGIN}/${LOCALE}/p/`
-      );
-    }
-    return hit;
-  }
-
-  // Last resort: cannot invent collection slug; return null so caller 404s
   return null;
 }
 
 function pdpUrlForSku(sku) {
-  // Sync helper — only works after sitemap warmed or when dotted path known
+  // Sync helper — REF / warmed sitemap / dashed heuristic
   const n = normalizeSku(sku);
+  if (REF_URLS[n.compact]) return REF_URLS[n.compact];
   if (sitemapIndex && sitemapIndex.has(n.dashed)) {
-    return sitemapIndex.get(n.dashed);
+    return preferEnInPdp(sitemapIndex.get(n.dashed));
   }
   return `${SITE_ORIGIN}/${LOCALE}/p/watch-longines-${n.dashed}`;
 }
@@ -822,7 +915,7 @@ async function fetchProductHtml(sku, options = {}) {
     if (fp) return readFixtureHtml(fp, options.officialUrl);
     throw Object.assign(
       new Error(
-        `not_found: no Longines PDP URL for ${normalizeSku(sku).compact} (sitemap miss)`
+        `not_found: no Longines PDP URL for ${normalizeSku(sku).compact} (sitemap/slug miss)`
       ),
       { code: "not_found", sourceUrl: null }
     );
@@ -912,7 +1005,7 @@ function shouldTryRetailerFallback(result, options = {}) {
   if (!result || result.status === "ok") return false;
   const reason = String(result.reason || "");
   if (/HTTP\s*404/i.test(reason)) return true;
-  if (/sitemap miss/i.test(reason)) return true;
+  if (/sitemap(?:\/slug)? miss/i.test(reason)) return true;
   if (OFFICIAL_FAIL_CODES.has(result.status)) return true;
   return false;
 }
@@ -945,6 +1038,7 @@ async function enrichSkuFromCollective(sku, options = {}) {
     if (!product.warnings.includes("india_retailer_collective_fallback")) {
       product.warnings.push("india_retailer_collective_fallback");
     }
+    auditProductImages(product);
     return applyTypoMeta(product, normalized);
   } catch (err) {
     return {
@@ -983,6 +1077,7 @@ async function enrichSkuFromTataCliq(sku, options = {}) {
     if (!product.warnings.includes("india_only_tatacliq_fallback")) {
       product.warnings.push("india_only_tatacliq_fallback");
     }
+    auditProductImages(product);
     return applyTypoMeta(product, normalized);
   } catch (err) {
     return {
@@ -1024,6 +1119,7 @@ async function enrichSkuFromTgtLuxe(sku, options = {}) {
     if (!product.warnings.includes("india_retailer_tgtluxe_fallback")) {
       product.warnings.push("india_retailer_tgtluxe_fallback");
     }
+    auditProductImages(product);
     return applyTypoMeta(product, normalized);
   } catch (err) {
     return {
@@ -1174,6 +1270,7 @@ async function enrichSku(sku, options = {}) {
         if (!ethos.warnings.includes("india_retailer_ethos_fallback")) {
           ethos.warnings.push("india_retailer_ethos_fallback");
         }
+        auditProductImages(ethos);
         return ethos;
       }
     } catch (err) {
@@ -1201,6 +1298,7 @@ module.exports = {
   SOURCE_TGT,
   LOCALE,
   SKU_TYPO_MAP,
+  REF_URLS,
   COLLECTIVE_REF_URLS,
   TGT_LUXE_REF_URLS,
   normalizeSku,
@@ -1208,6 +1306,9 @@ module.exports = {
   skuMatchKeys,
   toDottedSku,
   toDashedSku,
+  refUrlForSku,
+  slugCandidateUrls,
+  probeSlugPdpUrl,
   resolveProductUrl,
   pdpUrlForSku,
   loadSitemapIndex,

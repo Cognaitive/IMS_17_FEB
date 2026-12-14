@@ -24,17 +24,13 @@ const {
   normalizeSku,
   loadSitemapIndex,
   toDottedSku,
+  REF_URLS,
 } = require("./brands/longines");
 const { toImportCsv } = require("./lib/csv");
 const { fetchBuffer, sleep, imageExtFromBuffer } = require("./lib/http");
 const { MERGE_POLICY } = require("./lib/merge");
 
 const ROOT = __dirname;
-
-const REF_URLS = {
-  L81154716:
-    "https://www.longines.com/en-in/p/watch-longines-primaluna-l8-115-4-71-6",
-};
 
 function usage() {
   console.log(`Usage:
