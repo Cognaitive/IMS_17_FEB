@@ -5,6 +5,17 @@ import { getDisplayBrand } from '../utils/brandUtils'
 import { isEnrichableProduct } from '../utils/enrichmentBrands'
 import './InventoryTable.css'
 
+// Must fit 44px thumb + cell/row padding under border-box (was 50 → images bled into next rows).
+// DO NOT lower this or hardcode itemSize={50} — Hostinger feature-worktree deploys have
+// repeatedly shipped 50 and overwritten production. check-inventory-row-height.mjs blocks deploy.
+const MIN_ROW_HEIGHT = 76
+const ROW_HEIGHT = 76
+if (ROW_HEIGHT < MIN_ROW_HEIGHT) {
+  throw new Error(
+    `InventoryTable ROW_HEIGHT=${ROW_HEIGHT} must be >= ${MIN_ROW_HEIGHT} (react-window itemSize)`
+  )
+}
+
 function countImages(product) {
   if (!product) return 0
   let n = 0
@@ -310,9 +321,9 @@ const InventoryTable = memo(({
       </div>
       <div className="table-body">
         <List
-          height={Math.min(600, products.length * 50)}
+          height={Math.min(600, products.length * ROW_HEIGHT)}
           itemCount={products.length}
-          itemSize={50}
+          itemSize={ROW_HEIGHT}
           width="100%"
           itemData={{
             products,

@@ -27,8 +27,11 @@
   display: grid;
   grid-template-columns: 0.3fr 60px 0.8fr 1.5fr 1.5fr 1.5fr 1fr 1.5fr 1.5fr 2.6fr;
   border-bottom: 1px solid #f0f0f0;
-  padding: 0.75rem 1rem;
+  padding: 0.5rem 1rem;
   align-items: center;
+  box-sizing: border-box;
+  overflow: hidden;
+  contain: layout paint;
   transition: background-color 0.2s;
 }
 

@@ -1,5 +1,7 @@
 /**
- * Upload store-frontend/dist contents to Hostinger public_html via FTP.
+ * Upload frontend/dist (IMS dashboard) to Hostinger via FTP.
+ * Target: inventory.samaywatch.in (FTP user imsdeploy home = site root).
+ * Does NOT deploy store-frontend / samaywatch.com — that needs separate store FTP creds.
  *
  * Required env (from environment or .env.deploy):
  *   HOSTINGER_FTP_HOST
@@ -7,7 +9,7 @@
  *   HOSTINGER_FTP_PASSWORD
  *
  * Optional:
- *   HOSTINGER_FTP_REMOTE_DIR  (default: public_html)
+ *   HOSTINGER_FTP_REMOTE_DIR  (default: public_html; inventory uses ".")
  *   HOSTINGER_FTP_PORT        (default: 21)
  *   HOSTINGER_FTP_SECURE      (true|false — FTPS; default false)
  */
@@ -18,6 +20,7 @@ import { Client } from "basic-ftp";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.join(__dirname, "..");
+// FTP user imsdeploy → inventory.samaywatch.in (IMS dashboard)
 const distDir = path.join(rootDir, "dist");
 
 function loadEnvFile(filePath) {
@@ -71,6 +74,18 @@ async function main() {
   if (!fs.existsSync(distDir)) {
     console.error(`Missing dist/ at ${distDir}. Run npm run build first.`);
     process.exit(1);
+  }
+
+  // Hard stop: never upload a bundle that still has react-window itemSize:50
+  // (thumbnail bleed). Prefer npm run deploy:hostinger so prebuild/postbuild run too.
+  const { spawnSync } = await import("child_process");
+  const guard = spawnSync(
+    process.execPath,
+    [path.join(__dirname, "check-inventory-row-height.mjs"), "--strict-dist"],
+    { cwd: rootDir, stdio: "inherit" }
+  );
+  if (guard.status !== 0) {
+    process.exit(guard.status || 1);
   }
 
   const sitemapPath = path.join(distDir, "sitemap.xml");

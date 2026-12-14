@@ -4,7 +4,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "prebuild": "node scripts/check-inventory-row-height.mjs",
     "build": "vite build",
+    "postbuild": "node scripts/check-inventory-row-height.mjs --strict-dist",
+    "check:row-height": "node scripts/check-inventory-row-height.mjs --strict-dist",
     "preview": "vite preview",
     "deploy:hostinger": "npm run build && node scripts/deploy-hostinger.mjs"
   },

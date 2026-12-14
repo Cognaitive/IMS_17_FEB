@@ -83,12 +83,49 @@
   opacity: 1;
 }
 
-/* Desktop table thumbnail */
+/* Desktop table thumbnail — fixed box, clipped to cell (no bleed into next row).
+   Keep in sync with InventoryTable ROW_HEIGHT (76). Worktree deploys that omit
+   these rules + itemSize=50 will make real product thumbs overflow again. */
 .table-cell.image {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0.5rem;
+  align-self: center;
+  padding: 0.25rem;
+  overflow: hidden;
+  min-width: 0;
+  width: 100%;
+  height: 48px;
+  max-height: 48px;
+  contain: layout paint;
+}
+
+.table-cell.image .product-thumbnail {
+  width: 44px !important;
+  height: 44px !important;
+  max-width: 44px;
+  max-height: 44px;
+  flex-shrink: 0;
+  overflow: hidden;
+  position: relative;
+  /* hover scale must not bleed into adjacent rows */
+  transform: none;
+}
+
+.table-cell.image .product-thumbnail.clickable:hover,
+.table-cell.image .product-thumbnail.clickable:active {
+  transform: none;
+  box-shadow: none;
+}
+
+.table-cell.image .product-thumbnail-img {
+  width: 44px !important;
+  height: 44px !important;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: cover;
+  display: block;
+  position: static;
 }
 
 /* Mobile card thumbnail */
