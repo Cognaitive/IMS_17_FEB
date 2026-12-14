@@ -29,6 +29,7 @@ const {
   loadAlbaBatchIndex,
   loadDknyBatchIndex,
   loadGuessBatchIndex,
+  loadCitizenBatchIndex,
   ENRICHABLE_BRANDS,
 } = require("../controllers/enrichmentController");
 
@@ -51,6 +52,7 @@ const victorinox = require("../scripts/enrichment/brands/victorinox");
 const alba = require("../scripts/enrichment/brands/alba");
 const dkny = require("../scripts/enrichment/brands/dkny");
 const guess = require("../scripts/enrichment/brands/guess");
+const citizen = require("../scripts/enrichment/brands/citizen");
 
 const ENRICHMENT_OUTPUT = path.join(
   __dirname,
@@ -312,6 +314,12 @@ const BRAND_CONFIG = [
     label: "Guess",
     mod: guess,
     loadDone: loadGuessBatchIndex,
+  },
+  {
+    key: "citizen",
+    label: "Citizen",
+    mod: citizen,
+    loadDone: loadCitizenBatchIndex,
   },
 ];
 

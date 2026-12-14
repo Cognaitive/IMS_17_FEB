@@ -27,13 +27,13 @@ Unpublished counts from Mongo (`isPublished` false/missing), Nov 2025. Exclude a
 | Phillip Plein | 7 | justintime.in (primary) + Collective / Tata / TGT / Ethos | **Started** | IMS spelling **Phillip Plein**; batch `output/phillip-plein-batch/` **3 ok / 1 fail**; applied `PWPUA0925`, `PWPUA1025`, `PW0AA0722` (near-match JIT `PWOAA0722`); still need `PWBA0523` |
 | Emporio Armani | 37 | armani.com (+ Amazon.in / **Tata Cliq** / **Ethos** on miss) | **Batch run** (official URL-guess + retailers) | **30 ok / 7 fail**; Tata Cliq recovered AR11123, AR1704; remaining AR0488, AR11170, AR11503, AR115371, AR11741, AR1879, AR1947; batch `output/emporio-armani-batch/` |
 | Armani Exchange | 31 | armani.com (+ Amazon.in / **Tata Cliq** / **Helios** / **JIT** / Ethos) | **Helios+JIT recover** | Prior 5 fails recovered to Spaces: **AX2194** Helios gallery (browser→Spaces); **AX2738/AX5573/AX5583** JIT; **AX2620** Tata migrate; batch `output/armani-exchange-helios-recover/` |
-| Citizen | 16 | citizenwatches.store | Deferred | Angular SPA; API host opaque to Node |
+| Citizen | 16 | **citizenwatches.store** (`/api/v1`) + JIT / Helios | **Started** | Proof `NJ0232-53X` via official API; REF JIT + Helios (`NJ023253x`); cert/WarrantyImage hygiene; Get details wired |
 | Balmain | (published-heavy) | balmainwatches.com | Done (prior) | |
 | Victorinox | 0 need-details | victorinox.com (`/en/p/{sku}/`) + Collective / Tata / JIT / TGT / Ethos | **Need-recover done** | **3/3 ok** (`242095`, `242096`, `242099`) via official; applied to IMS; batch `output/victorinox-need-recover/` |
 
 ## Get details brands now supported
 
-Balmain, Titan, Timex, **Tissot**, **Fossil**, **Casio**, **Seiko**, **Longines**, **Rado**, **Emporio Armani**, **Armani Exchange**, **Earnshaw**, **Alexandre Christie**, **Michael Kors**, **Phillip Plein**, **Victorinox**, **Alba**, **DKNY**, **Guess**
+Balmain, Titan, Timex, **Tissot**, **Fossil**, **Casio**, **Seiko**, **Longines**, **Rado**, **Emporio Armani**, **Armani Exchange**, **Earnshaw**, **Alexandre Christie**, **Michael Kors**, **Phillip Plein**, **Victorinox**, **Alba**, **DKNY**, **Guess**, **Citizen**
 
 ## India retailer miss-recovery
 

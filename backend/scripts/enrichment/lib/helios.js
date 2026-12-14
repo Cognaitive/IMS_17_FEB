@@ -36,7 +36,9 @@ const SOURCE_ID = "helios";
 const REF_URLS = {
   AX2194:
     "https://www.helioswatchstore.com/armani-exchange-men-hampton-round-grey-watches-ax2194.html",
-  // Add more as Helios PDPs are confirmed (Node live fetch often CF-blocked)
+  // Citizen TSUYOSA Shore — Helios slug drops hyphens (NJ0232-53X → nj023253x)
+  NJ023253X:
+    "https://www.helioswatchstore.com/citizen-men-tsuyosa-shore-round-green-watches-nj023253x.html",
 };
 
 function compactSku(raw) {
