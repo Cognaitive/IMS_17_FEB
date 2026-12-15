@@ -205,10 +205,18 @@ const getProducts = async (req, res) => {
       missingImages,
       missingDescription,
       readyToConfirm,
+      inStock,
     } = req.query;
 
     // Build filter
     const filter = {};
+
+    // New Listings default: hide sold-out (inventory 0) unless client opts out
+    const wantInStock =
+      inStock === "1" || inStock === "true" || inStock === true;
+    if (wantInStock) {
+      filter.inventory = { $gt: 0 };
+    }
     
     // Scoped Brand whitelisting for all non-admin IMS users (staff/head/…)
     if (isStaff(req.user)) {
@@ -268,6 +276,7 @@ const getProducts = async (req, res) => {
     }
 
     // Header counts for New Listings: unpublished scope before incomplete toggles
+    // (inherits inventory > 0 when inStock is on so tiles match the list)
     let listingMeta = null;
     if (wantPublished === false) {
       const unpublishedScope = { ...filter };

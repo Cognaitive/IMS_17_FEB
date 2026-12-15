@@ -69,6 +69,8 @@ const NewListings = () => {
     missingDescription: false,
     // Default: show enriched unpublished rows staff can confirm first
     readyToConfirm: true,
+    // Default: hide sold-out (INV 0); opt in via "Include zero stock"
+    includeZeroStock: false,
     page: 1,
   })
   const [selectedProduct, setSelectedProduct] = useState(null)
@@ -89,6 +91,8 @@ const NewListings = () => {
       missingImages: filters.missingImages ? '1' : undefined,
       missingDescription: filters.missingDescription ? '1' : undefined,
       readyToConfirm: filters.readyToConfirm ? '1' : undefined,
+      // Default list: inventory > 0 (backend inStock); toggle opts out
+      inStock: filters.includeZeroStock ? undefined : '1',
       sortBy: 'createdAt',
       sortOrder: 'desc',
     }),
@@ -98,6 +102,7 @@ const NewListings = () => {
       filters.missingImages,
       filters.missingDescription,
       filters.readyToConfirm,
+      filters.includeZeroStock,
       debouncedSearch,
       isMobile,
     ]
@@ -106,7 +111,10 @@ const NewListings = () => {
   const { data: productsData, isLoading } = useProducts(queryFilters)
   const { data: brandsData } = useBrands()
 
-  const products = productsData?.data || []
+  // Client-side safety net until/alongside backend inStock (hides INV 0 on the page)
+  const products = (productsData?.data || []).filter(
+    (p) => filters.includeZeroStock || Number(p?.inventory) > 0
+  )
   const pagination = productsData?.pagination || {
     page: 1,
     limit: isMobile ? 20 : 50,
@@ -150,6 +158,7 @@ const NewListings = () => {
     filters.missingDescription ||
     // readyToConfirm defaults on — only count as active when turned off or combined
     filters.readyToConfirm !== true ||
+    filters.includeZeroStock ||
     Boolean(filters.search)
 
   const invalidateListings = () => {
@@ -177,6 +186,7 @@ const NewListings = () => {
       missingImages: false,
       missingDescription: false,
       readyToConfirm: true,
+      includeZeroStock: false,
       page: 1,
     })
   }
@@ -381,6 +391,16 @@ const NewListings = () => {
           }
         />
         Thin / missing description
+      </label>
+      <label className={`filter-toggle${filters.includeZeroStock ? ' active' : ''}`}>
+        <input
+          type="checkbox"
+          checked={filters.includeZeroStock}
+          onChange={(e) =>
+            handleFilterChange('includeZeroStock', e.target.checked)
+          }
+        />
+        Include zero stock
       </label>
       {hasActiveFilters && (
         <button type="button" className="nl-clear-filters" onClick={clearFilters}>
@@ -748,9 +768,10 @@ const NewListings = () => {
 
       <p className="nl-footnote">
         <strong>Ready to confirm</strong> = unpublished with a title, at least one
-        image, and a selling price &gt; ₹0 (batch enrichment applied). Use <strong>Approve &amp; go live</strong>{' '}
-        (owner/admin/staff) to publish — sold-out (inventory 0) is OK.{' '}
-        <strong>Get details</strong> fills empty fields only and never publishes
+        image, and a selling price &gt; ₹0 (batch enrichment applied). List defaults to{' '}
+        <strong>inventory &gt; 0</strong> — use <strong>Include zero stock</strong> to see
+        sold-out rows. Use <strong>Approve &amp; go live</strong> (owner/admin/staff) to
+        publish. <strong>Get details</strong> fills empty fields only and never publishes
         (scrape ≠ approve; staff data wins). Rows without enrichment stay blank until
         you pull details or a batch is applied.
       </p>
