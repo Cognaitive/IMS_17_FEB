@@ -1276,17 +1276,31 @@ async function resolveSimpleBrandRecord(
   try {
     scraped = await liveEnrichSku(enrichSku, sku, liveOpts);
   } catch (err) {
+    const raw = err?.message || "live scrape failed";
+    const aborted = /aborted|timed?\s*out|ETIMEDOUT|fetch_failed/i.test(raw);
+    const soft = aborted
+      ? `No enrichment data found for ${sku} (source site unavailable)`
+      : raw;
     return {
       record: null,
       source: "live-scrape",
-      reason: err?.message || "live scrape failed",
+      reason: soft,
+      aborted,
     };
   }
   if (!scraped || scraped.status !== "ok") {
+    const raw = scraped?.reason || scraped?.status || "live scrape failed";
+    const aborted =
+      scraped?.aborted === true ||
+      /aborted|timed?\s*out|ETIMEDOUT|^fetch_failed:/i.test(String(raw));
+    const soft = aborted
+      ? `No enrichment data found for ${sku} (source site unavailable)`
+      : raw;
     return {
       record: null,
       source: scraped?.fetchMode === "fixture" ? "fixture-scrape" : "live-scrape",
-      reason: scraped?.reason || scraped?.status || "live scrape failed",
+      reason: soft,
+      aborted,
       ...(scraped?.retailerAttempts
         ? { retailerAttempts: scraped.retailerAttempts }
         : {}),
@@ -1350,12 +1364,18 @@ async function resolveLonginesEnrichmentRecord(sku, opts = {}) {
     keyFn: longinesSkuKey,
     enrichSku: longines.enrichSku,
     missLabel: "longines-batch / longines-*",
-    // Official PDP HTML often needs >12s; keep other brands on global 12s/35s.
+    // GraphQL first (fast). HTML is a short fail-fast only — longines.com
+    // hangs on DO/WAF; a 28s floor burned the budget before retailers ran.
     liveOpts: {
-      timeoutMs: LONGINES_LIVE_FETCH_MS,
+      timeoutMs: Math.min(LONGINES_LIVE_FETCH_MS, 8000),
+      htmlTimeoutMs: 8000,
+      graphqlTimeoutMs: 12000,
       budgetMs: LONGINES_LIVE_BUDGET_MS,
       retries: 0,
       skipRetailerFallback: false,
+      // Keep preferFixture for HTML fixture files, but longines.js no longer
+      // lets preferFixture skip Magento GraphQL.
+      preferFixture: true,
     },
   });
 }
@@ -1537,12 +1557,23 @@ async function pullBrandEnrichment(req, res, {
 
     const resolved = await resolveRecord(product.sku, { liveScrape });
     if (!resolved.record) {
+      const rawReason =
+        resolved.reason || "No enrichment data found for this SKU";
+      const aborted =
+        resolved.aborted === true ||
+        /aborted|official PDP timed out|AbortError|ETIMEDOUT|timed out after/i.test(
+          String(rawReason)
+        );
+      const message = aborted
+        ? `No details found for ${product.sku} (official site timed out; no retailer match)`
+        : rawReason;
       return res.status(404).json({
         success: false,
-        message: resolved.reason || "No enrichment data found for this SKU",
+        message,
         data: {
           sku: product.sku,
           source: resolved.source,
+          aborted: Boolean(aborted),
           ...(resolved.retailerAttempts
             ? { retailerAttempts: resolved.retailerAttempts }
             : {}),

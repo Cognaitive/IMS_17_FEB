@@ -70,6 +70,35 @@ export function isEnrichableProduct(product) {
   return Boolean(getEnrichmentBrandKey(product?.brand))
 }
 
+/**
+ * Soften Get details errors so AbortError / official-timeout noise
+ * does not show as a scary fetch_failed toast when fallback already ran.
+ */
+export function formatEnrichmentErrorToast(err) {
+  const raw =
+    err?.response?.data?.message || err?.message || 'Get details failed'
+  const data = err?.response?.data?.data || {}
+  const text = String(raw)
+  if (
+    /operation was aborted|official (PDP )?timed out|AbortError|ETIMEDOUT|timed?\s*out after|live scrape timed out/i.test(
+      text
+    ) ||
+    data?.aborted === true
+  ) {
+    const sku = data?.sku ? ` for ${data.sku}` : ''
+    return `No details found${sku} (official site unavailable; no retailer match)`
+  }
+  if (/^fetch_failed:/i.test(text)) {
+    return (
+      text
+        .replace(/^fetch_failed:\s*/i, '')
+        .replace(/\s+for https?:\/\/\S+/i, '')
+        .trim() || 'Get details failed'
+    )
+  }
+  return text
+}
+
 /** Build toast message from enrich API response (fill/skip + near-match). */
 export function formatEnrichmentToast(res) {
   const fillCount = res?.data?.fillCount ?? res?.data?.fill?.length ?? 0
