@@ -11,7 +11,8 @@
  *   1. Fixture / htmlPath when preferFixture
  *   2. Magento GraphQL on api.ecom.longines.com (fast; avoids AbortError on HTML PDP)
  *   3. HTML PDP via REF_URLS → sitemap → slug probe (slow fallback)
- *   4. On official miss: Collective + Tata + TGT in parallel (short timeout; Ethos opt-in)
+ *   4. On official miss: Collective + Tata + JIT + TGT in parallel (short timeout;
+ *      Ethos opt-in)
  *
  * Specs + images from GraphQL product + attributeMetadata (same fields as
  * __NEXT_DATA__ ProductPageDocument / Additional / ProductAttributes).
@@ -33,6 +34,9 @@ const {
 const {
   enrichFromTgtLuxe,
 } = require("../lib/tgtluxe");
+const {
+  enrichFromJustInTime,
+} = require("../lib/justintime");
 const { auditProductImages } = require("../lib/retailerImageHygiene");
 const {
   normalizeProductFields,
@@ -56,6 +60,7 @@ const LOCALE = "en-in";
 const SOURCE_OFFICIAL = "longines";
 const SOURCE_COLLECTIVE = "thecollective";
 const SOURCE_TATA = "tatacliq";
+const SOURCE_JIT = "justintime";
 const SOURCE_TGT = "tgtluxe";
 
 /**
@@ -165,13 +170,31 @@ const TGT_LUXE_REF_URLS = {
     "https://tgtluxe.com/products/longines-gilt-dial-automatic-unisex-watch-l49843087",
 };
 
+/**
+ * Known Just In Time PDPs when Shopify suggest/catalog is flaky (compact → URL).
+ * L38354326: Conquest men automatic gold dial — official often unavailable;
+ * Collective/Tata/TGT miss; JIT carries the listing.
+ */
+const JUSTINTIME_REF_URLS = {
+  L38354326:
+    "https://justintime.in/products/longines-conquest-men-automatic-gold-dial-analog-stainless-steel-watch-l38354326",
+};
+
+/** Preference when several parallel retailers hit. */
+const RETAILER_PREFERENCE = [
+  "thecollective",
+  "tatacliq",
+  "justintime",
+  "tgtluxe",
+];
+
 const SITEMAP_URLS = [
   `${SITE_ORIGIN}/en-in/sitemap/products.xml`,
   `${SITE_ORIGIN}/en-us/sitemap/products.xml`,
   `${SITE_ORIGIN}/sitemap/products.xml`,
 ];
 
-/** Per-retailer budget after official miss (Collective / Tata / TGT run parallel). */
+/** Per-retailer budget after official miss (Collective / Tata / JIT / TGT parallel). */
 const RETAILER_FALLBACK_TIMEOUT_MS = 12000;
 
 function retailerTimeoutMs(options = {}) {
@@ -1324,6 +1347,8 @@ function shouldTryRetailerFallback(result, options = {}) {
   if (
     options.collectiveOnly ||
     options.tataCliqOnly ||
+    options.justInTimeOnly ||
+    options.jitOnly ||
     options.tgtLuxeOnly
   ) {
     return true;
@@ -1331,6 +1356,8 @@ function shouldTryRetailerFallback(result, options = {}) {
   if (
     options.collectiveUrl ||
     options.tataCliqUrl ||
+    options.justInTimeUrl ||
+    options.jitUrl ||
     options.tgtLuxeUrl
   ) {
     return true;
@@ -1462,6 +1489,55 @@ async function enrichSkuFromTgtLuxe(sku, options = {}) {
       sku: normalized.typoFrom || normalized.compact,
       brand: BRAND,
       source: SOURCE_TGT,
+      reason: err.message,
+      sourceUrl: err.sourceUrl || null,
+      scrapedAt: new Date().toISOString(),
+    };
+  }
+}
+
+async function enrichSkuFromJustInTime(sku, options = {}) {
+  const normalized = normalizeSku(sku);
+  try {
+    const product = await enrichFromJustInTime(normalized.compact, {
+      justInTimeUrl:
+        options.justInTimeUrl ||
+        options.jitUrl ||
+        JUSTINTIME_REF_URLS[normalized.compact] ||
+        null,
+      resolveBySku: options.resolveJustInTimeBySku !== false,
+      brandHint: BRAND,
+      justInTimeRefUrls: {
+        ...JUSTINTIME_REF_URLS,
+        ...(options.justInTimeRefUrls || {}),
+        ...(options.jitRefUrls || {}),
+      },
+      timeoutMs: options.timeoutMs,
+      delayMs: options.delayMs,
+      fixtureDir: options.fixtureDir,
+      preferFixture: options.preferFixture,
+    });
+    if (product.status !== "ok") return product;
+    if (normalized.typoFrom) {
+      product.sku = normalized.typoFrom;
+      product.officialSku = product.officialSku || normalized.compact;
+    } else {
+      product.sku = normalized.compact;
+    }
+    Object.assign(product, buildSeo(product, { metaDescription: "" }));
+    product.source = SOURCE_JIT;
+    product.warnings = product.warnings || [];
+    if (!product.warnings.includes("india_retailer_justintime_fallback")) {
+      product.warnings.push("india_retailer_justintime_fallback");
+    }
+    auditProductImages(product);
+    return applyTypoMeta(product, normalized);
+  } catch (err) {
+    return {
+      status: err.code || "error",
+      sku: normalized.typoFrom || normalized.compact,
+      brand: BRAND,
+      source: SOURCE_JIT,
       reason: err.message,
       sourceUrl: err.sourceUrl || null,
       scrapedAt: new Date().toISOString(),
@@ -1615,6 +1691,9 @@ async function enrichSku(sku, options = {}) {
   if (options.tataCliqOnly) {
     return enrichSkuFromTataCliq(sku, options);
   }
+  if (options.justInTimeOnly || options.jitOnly) {
+    return enrichSkuFromJustInTime(sku, options);
+  }
   if (options.tgtLuxeOnly) {
     return enrichSkuFromTgtLuxe(sku, options);
   }
@@ -1631,7 +1710,7 @@ async function enrichSku(sku, options = {}) {
     timeoutMs: retailerTimeoutMs(options),
   };
   console.warn(
-    `  official miss (${officialResult.status}: ${officialResult.reason}); trying Collective / Tata / TGT in parallel (${retailerOpts.timeoutMs}ms)…`
+    `  official miss (${officialResult.status}: ${officialResult.reason}); trying Collective / Tata / JIT / TGT in parallel (${retailerOpts.timeoutMs}ms)…`
   );
 
   const jobs = [];
@@ -1647,6 +1726,14 @@ async function enrichSku(sku, options = {}) {
     jobs.push(
       enrichSkuFromTataCliq(sku, retailerOpts).then((r) => ({
         id: "tatacliq",
+        product: r,
+      }))
+    );
+  }
+  if (!options.skipJustInTime && !options.skipJit) {
+    jobs.push(
+      enrichSkuFromJustInTime(sku, retailerOpts).then((r) => ({
+        id: "justintime",
         product: r,
       }))
     );
@@ -1668,10 +1755,15 @@ async function enrichSku(sku, options = {}) {
       reason: product.reason || null,
       sourceUrl: product.sourceUrl || null,
     };
-    if (product.status === "ok") {
-      product.officialFallbackReason = officialResult.reason;
-      product.retailerAttempts = attempts;
-      return product;
+  }
+  for (const id of RETAILER_PREFERENCE) {
+    const hit = settled.find(
+      (s) => s.id === id && s.product && s.product.status === "ok"
+    );
+    if (hit) {
+      hit.product.officialFallbackReason = officialResult.reason;
+      hit.product.retailerAttempts = attempts;
+      return hit.product;
     }
   }
 
@@ -1727,13 +1819,16 @@ module.exports = {
   SOURCE_OFFICIAL,
   SOURCE_COLLECTIVE,
   SOURCE_TATA,
+  SOURCE_JIT,
   SOURCE_TGT,
   LOCALE,
   SKU_TYPO_MAP,
   REF_URLS,
   COLLECTIVE_REF_URLS,
   TATA_CLIQ_REF_URLS,
+  JUSTINTIME_REF_URLS,
   TGT_LUXE_REF_URLS,
+  RETAILER_PREFERENCE,
   normalizeSku,
   resolveSkuTypo,
   skuMatchKeys,
@@ -1754,6 +1849,7 @@ module.exports = {
   enrichSku,
   enrichSkuFromCollective,
   enrichSkuFromTataCliq,
+  enrichSkuFromJustInTime,
   enrichSkuFromTgtLuxe,
   shouldTryRetailerFallback,
 };

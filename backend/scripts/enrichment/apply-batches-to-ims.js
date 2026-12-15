@@ -82,7 +82,12 @@ const BRAND_BATCHES = [
   {
     id: "longines",
     brandRe: /^longines$/i,
-    dirs: ["longines-batch", "longines-tgtluxe-recover", "longines-need-recover"],
+    dirs: [
+      "longines-batch",
+      "longines-tgtluxe-recover",
+      "longines-need-recover",
+      "longines-jit-l38354326",
+    ],
   },
   {
     id: "rado",
@@ -363,16 +368,7 @@ async function applyBrand(brandCfg) {
         const hasImg =
           (Array.isArray(imgs) && imgs.length > 0) ||
           Boolean(existing.imageUrl);
-        const price = Number(
-          merge.patch.price != null ? merge.patch.price : existing.price
-        );
-        const hasPrice = Number.isFinite(price) && price > 0;
-        if (
-          String(title).trim() &&
-          hasImg &&
-          hasPrice &&
-          existing.isPublished !== true
-        ) {
+        if (String(title).trim() && hasImg && existing.isPublished !== true) {
           merge.patch.isPublished = true;
           if (!merge.fill.includes("isPublished")) {
             merge.fill.push("isPublished");

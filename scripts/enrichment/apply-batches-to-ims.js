@@ -82,7 +82,12 @@ const BRAND_BATCHES = [
   {
     id: "longines",
     brandRe: /^longines$/i,
-    dirs: ["longines-batch", "longines-tgtluxe-recover", "longines-need-recover"],
+    dirs: [
+      "longines-batch",
+      "longines-tgtluxe-recover",
+      "longines-need-recover",
+      "longines-jit-l38354326",
+    ],
   },
   {
     id: "rado",

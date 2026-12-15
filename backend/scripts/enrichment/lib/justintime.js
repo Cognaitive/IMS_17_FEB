@@ -64,6 +64,9 @@ const REF_URLS = {
     "https://justintime.in/products/citizen-tsuyosa-men-automatic-green-dial-analog-stainless-steel-watch-nj0232-53x",
   AO300904E:
     "https://justintime.in/products/citizen-men-quartz-black-dial-analog-leather-watch-ao3009-04e",
+  // Longines Conquest — official/Collective/Tata/TGT miss; JIT carries PDP
+  L38354326:
+    "https://justintime.in/products/longines-conquest-men-automatic-gold-dial-analog-stainless-steel-watch-l38354326",
 };
 
 function compactSku(raw) {
@@ -345,16 +348,27 @@ function mapJustInTimeProduct(shopifyProduct, skuInput, sourceUrl, options = {})
       ? Number(variant.price)
       : null;
 
+  const tags = String(shopifyProduct.tags || "");
+  const sizeOpt = (shopifyProduct.options || []).find((o) =>
+    /^size$/i.test(String(o?.name || ""))
+  );
+  const sizeFromOption =
+    (sizeOpt && Array.isArray(sizeOpt.values) && sizeOpt.values[0]) ||
+    variant.option1 ||
+    "";
   const dialColor =
     normalizeDialColor(attrs["dial color"] || attrs["dial colour"] || "") ||
+    (/gold\s*dial/i.test(title) ? "Gold" : "") ||
     (/grey|gray/i.test(title) ? "Grey" : "") ||
+    (/black\s*dial/i.test(title) ? "Black" : "") ||
     (/blue/i.test(title) ? "Blue" : "");
   const movement =
     normalizeMovement(attrs.movement || "") ||
-    (/quartz/i.test(`${title} ${description}`) ? "Quartz" : "");
+    (/automatic/i.test(`${title} ${tags}`) ? "Automatic" : "") ||
+    (/quartz/i.test(`${title} ${description} ${tags}`) ? "Quartz" : "");
   const gender =
     normalizeGender(attrs.gender || "") ||
-    (/women|ladies|lady/i.test(title) ? "Women" : "Men");
+    (/women|ladies|lady/i.test(`${title} ${tags}`) ? "Women" : "Men");
 
   const { product, mapped: fieldMapped, unmapped: fieldUnmapped } =
     normalizeProductFields({
@@ -369,7 +383,11 @@ function mapJustInTimeProduct(shopifyProduct, skuInput, sourceUrl, options = {})
         (/stainless/i.test(title) ? "Stainless Steel" : ""),
       caseShape: normalizeCaseShape(attrs["case shape"] || "") || "",
       caseSize: normalizeCaseSize(
-        attrs["case size"] || attrs["dial size"] || attrs.diameter || ""
+        attrs["case size"] ||
+          attrs["dial size"] ||
+          attrs.diameter ||
+          sizeFromOption ||
+          ""
       ),
       dialColor,
       waterResistance: normalizeWaterResistance(

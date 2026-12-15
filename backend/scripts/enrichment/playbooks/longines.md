@@ -23,18 +23,23 @@
 
 ## India retailer fallback (official miss only)
 
-When longines.com has no PDP (`sitemap/slug miss` / 404):
+When longines.com has no PDP / aborts (`sitemap/slug miss` / 404 / fetch abort):
 
 1. **The Collective** (`source: thecollective`) — RichRelevance catalog find by `Feature_Subbrand:"Longines"` + compact/dotted SKU; PDP HTML → `productDetails` RSC payload + `imagescdn.thecollective.in`.
 2. **Tata Cliq Luxury** (`source: tatacliq`) — always kept in chain; pass `--tatacliq-url` when search fails.
-3. **TGT Luxe** (`source: tgtluxe`) — Shopify `search/suggest.json` + `/products/{handle}.json` + `products.json` catalog by variant SKU.
-4. **Ethos** (`source: ethos`) — last-resort miss-recovery (`lib/ethos.js`).
+3. **Just In Time** (`source: justintime`) — Shopify suggest + `/products/{handle}.json`; parallel with Collective/Tata/TGT. Pass `--jit-url` or use `JUSTINTIME_REF_URLS`.
+4. **TGT Luxe** (`source: tgtluxe`) — Shopify `search/suggest.json` + `/products/{handle}.json` + `products.json` catalog by variant SKU.
+5. **Ethos** (`source: ethos`) — last-resort miss-recovery (`lib/ethos.js`; opt-in).
 
 Known typo map: **L22734716 → L27734716** (IMS has both; Collective lists Master Collection as L2.773.4.71.6). Batch keeps the IMS/CSV SKU and sets `typoFrom` / `imsSkuAliases`.
 
 Example Collective PDP:
 
 https://www.thecollective.in/p/men-silver-master-collection-watch-l27734716-1006973.html
+
+Example Just In Time PDP:
+
+https://justintime.in/products/longines-conquest-men-automatic-gold-dial-analog-stainless-steel-watch-l38354326
 
 Example TGT Luxe PDP:
 
@@ -47,6 +52,7 @@ cd scripts/enrichment
 node run-longines.js L81154716 --url 'https://www.longines.com/p/watch-longines-primaluna-l8-115-4-71-6'
 node run-longines.js --csv input/longines-skus.csv --download-images --out output/longines-batch
 node run-longines.js L22734716 --collective-url 'https://www.thecollective.in/p/men-silver-master-collection-watch-l27734716-1006973.html' --download-images
+node run-longines.js L38354326 --jit-url 'https://justintime.in/products/longines-conquest-men-automatic-gold-dial-analog-stainless-steel-watch-l38354326' --download-images --include-price
 node run-longines.js L37403587 --tgtluxe-url 'https://tgtluxe.com/products/longines-black-dial-quartz-men-watch-l37403587' --download-images
 node run-longines.js L81154716 --prefer-fixture
 ```
