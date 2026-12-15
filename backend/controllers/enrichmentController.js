@@ -1277,26 +1277,30 @@ async function resolveSimpleBrandRecord(
     scraped = await liveEnrichSku(enrichSku, sku, liveOpts);
   } catch (err) {
     const raw = err?.message || "live scrape failed";
-    const soft =
-      /aborted|timed?\s*out|ETIMEDOUT|fetch_failed/i.test(raw)
-        ? `No enrichment data found for ${sku} (source site unavailable)`
-        : raw;
+    const aborted = /aborted|timed?\s*out|ETIMEDOUT|fetch_failed/i.test(raw);
+    const soft = aborted
+      ? `No enrichment data found for ${sku} (source site unavailable)`
+      : raw;
     return {
       record: null,
       source: "live-scrape",
       reason: soft,
+      aborted,
     };
   }
   if (!scraped || scraped.status !== "ok") {
     const raw = scraped?.reason || scraped?.status || "live scrape failed";
-    const soft =
-      /aborted|timed?\s*out|ETIMEDOUT|^fetch_failed:/i.test(String(raw))
-        ? `No enrichment data found for ${sku} (source site unavailable)`
-        : raw;
+    const aborted =
+      scraped?.aborted === true ||
+      /aborted|timed?\s*out|ETIMEDOUT|^fetch_failed:/i.test(String(raw));
+    const soft = aborted
+      ? `No enrichment data found for ${sku} (source site unavailable)`
+      : raw;
     return {
       record: null,
       source: scraped?.fetchMode === "fixture" ? "fixture-scrape" : "live-scrape",
       reason: soft,
+      aborted,
       ...(scraped?.retailerAttempts
         ? { retailerAttempts: scraped.retailerAttempts }
         : {}),
