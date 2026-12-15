@@ -78,6 +78,8 @@ const NewListings = () => {
   const [modalMode, setModalMode] = useState('edit')
   const [busyId, setBusyId] = useState(null)
   const [showMobileFilters, setShowMobileFilters] = useState(false)
+  // Draft copy for the mobile filter sheet — committed only on Apply
+  const [mobileDraftFilters, setMobileDraftFilters] = useState(null)
 
   const debouncedSearch = useDebounce(filters.search, 500)
 
@@ -179,16 +181,65 @@ const NewListings = () => {
     })
   }
 
+  const defaultFilters = {
+    search: '',
+    brand: '',
+    missingImages: false,
+    missingDescription: false,
+    readyToConfirm: true,
+    includeZeroStock: false,
+    page: 1,
+  }
+
   const clearFilters = () => {
+    setFilters({ ...defaultFilters })
+  }
+
+  const openMobileFilters = () => {
+    setMobileDraftFilters({ ...filters })
+    setShowMobileFilters(true)
+  }
+
+  const closeMobileFilters = () => {
+    setShowMobileFilters(false)
+    setMobileDraftFilters(null)
+  }
+
+  const handleMobileDraftChange = (key, value) => {
+    setMobileDraftFilters((prev) => {
+      if (!prev) return prev
+      const next = { ...prev, [key]: value, page: 1 }
+      if (key === 'readyToConfirm' && value) {
+        next.missingImages = false
+      }
+      if (key === 'missingImages' && value) {
+        next.readyToConfirm = false
+      }
+      return next
+    })
+  }
+
+  const applyMobileFilters = () => {
+    if (!mobileDraftFilters) {
+      closeMobileFilters()
+      return
+    }
     setFilters({
-      search: '',
-      brand: '',
-      missingImages: false,
-      missingDescription: false,
-      readyToConfirm: true,
-      includeZeroStock: false,
+      search: mobileDraftFilters.search || '',
+      brand: mobileDraftFilters.brand || '',
+      missingImages: Boolean(mobileDraftFilters.missingImages),
+      missingDescription: Boolean(mobileDraftFilters.missingDescription),
+      readyToConfirm: Boolean(mobileDraftFilters.readyToConfirm),
+      includeZeroStock: Boolean(mobileDraftFilters.includeZeroStock),
       page: 1,
     })
+    closeMobileFilters()
+  }
+
+  const clearMobileFilters = () => {
+    setFilters({ ...defaultFilters })
+    setMobileDraftFilters({ ...defaultFilters })
+    closeMobileFilters()
   }
 
   const handleEdit = (product) => {
@@ -515,7 +566,7 @@ const NewListings = () => {
           <button
             type="button"
             className={`nl-mobile-filter-btn${hasActiveFilters ? ' active' : ''}`}
-            onClick={() => setShowMobileFilters(true)}
+            onClick={openMobileFilters}
           >
             Filters
           </button>
@@ -585,7 +636,7 @@ const NewListings = () => {
           )}
         </div>
 
-        {pagination.pages > 0 && (
+        {pagination.pages > 0 && !showMobileFilters && (
           <MobilePagination
             page={pagination.page}
             totalPages={pagination.pages}
@@ -593,10 +644,10 @@ const NewListings = () => {
           />
         )}
 
-        {showMobileFilters && (
+        {showMobileFilters && mobileDraftFilters && (
           <div
             className="nl-filter-sheet-overlay"
-            onClick={() => setShowMobileFilters(false)}
+            onClick={closeMobileFilters}
           >
             <div
               className="nl-filter-sheet"
@@ -604,19 +655,111 @@ const NewListings = () => {
             >
               <div className="nl-filter-sheet-header">
                 <h2>Filters</h2>
-                <button type="button" onClick={() => setShowMobileFilters(false)}>
+                <button type="button" onClick={closeMobileFilters}>
                   ×
                 </button>
               </div>
-              <div className="nl-filter-sheet-body">{filterControls}</div>
+              <div className="nl-filter-sheet-body">
+                <input
+                  type="search"
+                  placeholder="Search brand, SKU, title..."
+                  value={mobileDraftFilters.search}
+                  onChange={(e) =>
+                    handleMobileDraftChange('search', e.target.value)
+                  }
+                  className="filter-input search-input"
+                />
+                <select
+                  value={mobileDraftFilters.brand}
+                  onChange={(e) =>
+                    handleMobileDraftChange('brand', e.target.value)
+                  }
+                  className="filter-select"
+                >
+                  <option value="">All Brands</option>
+                  {brands.map((brand) => (
+                    <option key={brand} value={brand}>
+                      {getDisplayBrand(brand)}
+                    </option>
+                  ))}
+                </select>
+                <label
+                  className={`filter-chip${mobileDraftFilters.readyToConfirm ? ' active' : ''}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={mobileDraftFilters.readyToConfirm}
+                    onChange={(e) =>
+                      handleMobileDraftChange(
+                        'readyToConfirm',
+                        e.target.checked
+                      )
+                    }
+                  />
+                  Ready to confirm
+                </label>
+                <label
+                  className={`filter-toggle${mobileDraftFilters.missingImages ? ' active' : ''}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={mobileDraftFilters.missingImages}
+                    onChange={(e) =>
+                      handleMobileDraftChange(
+                        'missingImages',
+                        e.target.checked
+                      )
+                    }
+                  />
+                  Missing images
+                </label>
+                <label
+                  className={`filter-toggle${mobileDraftFilters.missingDescription ? ' active' : ''}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={mobileDraftFilters.missingDescription}
+                    onChange={(e) =>
+                      handleMobileDraftChange(
+                        'missingDescription',
+                        e.target.checked
+                      )
+                    }
+                  />
+                  Thin / missing description
+                </label>
+                <label
+                  className={`filter-toggle${mobileDraftFilters.includeZeroStock ? ' active' : ''}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={mobileDraftFilters.includeZeroStock}
+                    onChange={(e) =>
+                      handleMobileDraftChange(
+                        'includeZeroStock',
+                        e.target.checked
+                      )
+                    }
+                  />
+                  Include zero stock
+                </label>
+                <p className="nl-filter-sheet-hint">
+                  Default list is inventory &gt; 0. Check &quot;Include zero
+                  stock&quot; to see sold-out rows.
+                </p>
+              </div>
               <div className="nl-filter-sheet-footer">
-                <button type="button" className="nl-clear-filters" onClick={clearFilters}>
+                <button
+                  type="button"
+                  className="nl-clear-filters"
+                  onClick={clearMobileFilters}
+                >
                   Clear all
                 </button>
                 <button
                   type="button"
                   className="nl-edit-btn publish"
-                  onClick={() => setShowMobileFilters(false)}
+                  onClick={applyMobileFilters}
                 >
                   Apply
                 </button>

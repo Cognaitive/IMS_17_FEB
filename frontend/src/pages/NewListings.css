@@ -668,12 +668,12 @@
   margin-top: 0.75rem;
 }
 
-/* Filter bottom sheet */
+/* Filter bottom sheet — above sticky MobilePagination (z-index 1001) */
 .nl-filter-sheet-overlay {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.45);
-  z-index: 1000;
+  z-index: 2100;
   display: flex;
   align-items: flex-end;
 }
@@ -729,6 +729,15 @@
 .nl-filter-sheet-body .filter-chip {
   width: 100%;
   justify-content: flex-start;
+  min-height: 44px;
+  box-sizing: border-box;
+}
+
+.nl-filter-sheet-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #64748b;
+  line-height: 1.35;
 }
 
 .nl-filter-sheet-footer {
