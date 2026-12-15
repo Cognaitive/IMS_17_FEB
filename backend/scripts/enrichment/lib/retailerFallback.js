@@ -28,6 +28,11 @@ const {
   SOURCE_ID: HELIOS,
   REF_URLS: HELIOS_REF_URLS,
 } = require("./helios");
+const {
+  enrichFromMyntra,
+  SOURCE_ID: MYNTRA,
+  REF_URLS: MYNTRA_REF_URLS,
+} = require("./myntra");
 const { auditProductImages } = require("./retailerImageHygiene");
 
 /** Known Tata Cliq Luxury PDPs for recent miss recoveries (compact SKU → URL). */
@@ -64,6 +69,8 @@ const TATA_CLIQ_REF_URLS = {
     "https://luxury.tatacliq.com/michael-kors-hayes-men-40-mm/p-mp000000031884288",
   FS6187:
     "https://luxury.tatacliq.com/fossil-machine-men-41-mm/p-mp000000031884284",
+  GW1061G2:
+    "https://luxury.tatacliq.com/guess-velocity-men-43-mm/p-mp000000030856714",
 };
 
 /** Known TGT Luxe PDPs (compact SKU → URL). */
@@ -87,18 +94,35 @@ const PRESETS = {
    * Default luxury miss chain (official already missed):
    * Collective → Tata Cliq → Helios → Just In Time → TGT Luxe → Ethos
    */
-  luxury: ["collective", "tatacliq", "helios", "justintime", "tgtluxe", "ethos"],
+  luxury: [
+    "collective",
+    "tatacliq",
+    "helios",
+    "justintime",
+    "myntra",
+    "tgtluxe",
+    "ethos",
+  ],
   /**
    * Casio India codes (ED### / A####): same as luxury; JIT after Tata Cliq.
    * Official casio.com is often CF/Akamai-blocked for Node.
    */
-  casio: ["collective", "tatacliq", "helios", "justintime", "tgtluxe", "ethos"],
+  casio: [
+    "collective",
+    "tatacliq",
+    "helios",
+    "justintime",
+    "myntra",
+    "tgtluxe",
+    "ethos",
+  ],
   /**
    * Philipp Plein / fashion refs where JIT carries stock: try JIT first.
    */
   jit_first: [
     "justintime",
     "helios",
+    "myntra",
     "collective",
     "tatacliq",
     "tgtluxe",
@@ -108,8 +132,8 @@ const PRESETS = {
    * Armani / AX: Tata → Helios → Just In Time → Ethos.
    * Helios gallery preferred when fixture/REF available (Node often CF-blocked).
    */
-  armani: ["tatacliq", "helios", "justintime", "ethos"],
-  tatacliq_ethos: ["tatacliq", "helios", "justintime", "ethos"],
+  armani: ["tatacliq", "helios", "justintime", "myntra", "ethos"],
+  tatacliq_ethos: ["tatacliq", "helios", "justintime", "myntra", "ethos"],
 };
 
 /** Official scrape outcomes that should trigger India retailer recovery. */
@@ -178,6 +202,15 @@ function resolveHeliosUrl(compact, options = {}) {
   );
 }
 
+function resolveMyntraUrl(compact, options = {}) {
+  return (
+    options.myntraUrl ||
+    (options.myntraRefUrls && options.myntraRefUrls[compact]) ||
+    MYNTRA_REF_URLS[compact] ||
+    null
+  );
+}
+
 function buildSteps(sku, options = {}) {
   const compact = compactSku(sku);
   const brandHint = options.brandHint || "Watch";
@@ -211,6 +244,7 @@ function buildSteps(sku, options = {}) {
   if (options.skipEthos) order = order.filter((s) => s !== "ethos");
   if (options.skipJustInTime) order = order.filter((s) => s !== "justintime");
   if (options.skipHelios) order = order.filter((s) => s !== "helios");
+  if (options.skipMyntra) order = order.filter((s) => s !== "myntra");
 
   if (options.collectiveOnly) order = ["collective"];
   if (options.tataCliqOnly) order = ["tatacliq"];
@@ -218,6 +252,7 @@ function buildSteps(sku, options = {}) {
   if (options.ethosOnly) order = ["ethos"];
   if (options.justInTimeOnly || options.jitOnly) order = ["justintime"];
   if (options.heliosOnly) order = ["helios"];
+  if (options.myntraOnly) order = ["myntra"];
 
   const timeoutMs = options.timeoutMs;
   const steps = [];
@@ -283,6 +318,7 @@ function buildSteps(sku, options = {}) {
               ...(options.jitRefUrls || {}),
             },
             model: options.model || null,
+            styleCandidates: options.styleCandidates || [],
             fixtureDir: options.fixtureDir || null,
             preferFixture: options.preferFixture || false,
           }),
@@ -313,6 +349,26 @@ function buildSteps(sku, options = {}) {
             timeoutMs,
             resolveBySku: options.resolveEthosBySku !== false,
             refUrls: { ...ETHOS_REF_URLS, ...(options.ethosRefUrls || {}) },
+          }),
+      });
+    } else if (id === "myntra") {
+      steps.push({
+        id: MYNTRA,
+        label: "Myntra",
+        run: () =>
+          enrichFromMyntra(compact, {
+            myntraUrl: resolveMyntraUrl(compact, options),
+            fixtureDir: options.fixtureDir || null,
+            preferFixture: options.preferFixture || false,
+            brandHint,
+            timeoutMs,
+            resolveBySku: options.resolveMyntraBySku !== false,
+            myntraRefUrls: {
+              ...MYNTRA_REF_URLS,
+              ...(options.myntraRefUrls || {}),
+            },
+            styleCandidates: options.styleCandidates || [],
+            model: options.model || null,
           }),
       });
     }
@@ -457,6 +513,7 @@ module.exports = {
   ETHOS_REF_URLS,
   JUSTINTIME_REF_URLS,
   HELIOS_REF_URLS,
+  MYNTRA_REF_URLS,
   OFFICIAL_FAIL_CODES,
   compactSku,
   buildSteps,
@@ -469,5 +526,6 @@ module.exports = {
   resolveEthosUrl,
   resolveJustInTimeUrl,
   resolveHeliosUrl,
-  SOURCE: { TATA, COLLECTIVE, TGT, ETHOS, JUSTINTIME, HELIOS },
+  resolveMyntraUrl,
+  SOURCE: { TATA, COLLECTIVE, TGT, ETHOS, JUSTINTIME, HELIOS, MYNTRA },
 };

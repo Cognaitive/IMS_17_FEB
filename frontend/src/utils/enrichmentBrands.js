@@ -18,6 +18,8 @@ export const ENRICHABLE_BRANDS = [
   'Victorinox',
   'Alba',
   'DKNY',
+  'Guess',
+  'Citizen',
 ]
 
 export function getEnrichmentBrandKey(brand) {
@@ -59,6 +61,8 @@ export function getEnrichmentBrandKey(brand) {
   if (b === 'victorinox') return 'victorinox'
   if (b === 'alba') return 'alba'
   if (b === 'dkny') return 'dkny'
+  if (b === 'guess') return 'guess'
+  if (b === 'citizen') return 'citizen'
   return null
 }
 

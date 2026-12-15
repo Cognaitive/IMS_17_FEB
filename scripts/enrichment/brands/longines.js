@@ -12,8 +12,8 @@
  *   2. In-memory sitemap index (en-in → en-us → global products.xml) by dashed SKU
  *   3. Heuristic /p/…-{dashed} guess (rarely works without collection slug)
  *   4. Fixtures under fixtures/longines-{compact}.html
- *   5. On official miss: The Collective → Tata Cliq Luxury → TGT Luxe
- *      (India retailers; Shopify search/products.json for TGT)
+ *   5. On official miss: Collective + Tata + TGT in parallel (short timeout;
+ *      Ethos opt-in only)
  *
  * Specs + images from __NEXT_DATA__ fallback (ProductPageDocument +
  * ProductPageAdditionalDocument + ProductAttributes). JSON-LD as fallback.
@@ -77,10 +77,25 @@ for (const [typo, correct] of Object.entries(SKU_TYPO_MAP)) {
   SKU_TYPO_ALIASES[c].push(String(typo).toUpperCase());
 }
 
+/** Known official PDPs when sitemap is down (compact → en-in url_key). */
+const REF_URLS = {
+  L52554706:
+    "https://www.longines.com/en-in/p/watch-longines-dolcevita-l5-255-4-70-6",
+};
+
 /** Known Collective PDPs when RR/search is flaky (compact → URL). */
 const COLLECTIVE_REF_URLS = {
   L27734716:
     "https://www.thecollective.in/p/men-silver-master-collection-watch-l27734716-1006973.html",
+};
+
+/**
+ * Known Tata Cliq Luxury PDPs when SKU search is flaky (compact → clean PDP).
+ * L52554706: official longines.com often aborts; Tata has DolceVita L5.255.4.70.6.
+ */
+const TATA_CLIQ_REF_URLS = {
+  L52554706:
+    "https://luxury.tatacliq.com/longines-dolcevita-quartz-women-32-mm-l52554706/p-mp000000032963744",
 };
 
 /** Known TGT Luxe PDPs when suggest/catalog is flaky (compact → URL). */
@@ -103,9 +118,44 @@ const SITEMAP_URLS = [
   `${SITE_ORIGIN}/sitemap/products.xml`,
 ];
 
+/**
+ * Official longines.com often hangs (HTTP/2 / WAF) for 45–60s+.
+ * Keep Get details responsive: short official budgets, then India retailers
+ * in parallel with a tight per-retailer timeout. No Ethos (CF 403 / low value).
+ * No GraphQL product API in this scraper — HTML + products.xml only.
+ */
+const OFFICIAL_FETCH_TIMEOUT_MS = 10000;
+const SITEMAP_FETCH_TIMEOUT_MS = 8000;
+/** Per-retailer budget after official miss (Collective / Tata / TGT run parallel). */
+const RETAILER_FALLBACK_TIMEOUT_MS = 12000;
+/** After an official hang, skip sitemap re-fetch for this long (bulk safety). */
+const SITEMAP_DOWN_COOLDOWN_MS = 5 * 60 * 1000;
+
 /** @type {Map<string, string>|null} dashSku → preferred PDP URL */
 let sitemapIndex = null;
 let sitemapIndexPromise = null;
+/** @type {number} epoch ms — skip official sitemap until then */
+let sitemapDownUntil = 0;
+
+function isTimeoutError(err) {
+  if (!err) return false;
+  if (err.name === "AbortError" || err.code === "ABORT_ERR") return true;
+  return /aborted|timeout|TimeoutError/i.test(String(err.message || err));
+}
+
+function officialTimeoutMs(options = {}) {
+  return (
+    options.officialTimeoutMs ||
+    options.timeoutMs ||
+    OFFICIAL_FETCH_TIMEOUT_MS
+  );
+}
+
+function retailerTimeoutMs(options = {}) {
+  // Do not inherit options.timeoutMs (that is the official/PDP budget).
+  if (options.retailerTimeoutMs != null) return options.retailerTimeoutMs;
+  return RETAILER_FALLBACK_TIMEOUT_MS;
+}
 
 function resolveSkuTypo(raw) {
   const cleaned = String(raw || "")
@@ -711,17 +761,27 @@ function mapProduct(html, skuInput, sourceUrl) {
 }
 
 async function loadSitemapIndex(options = {}) {
-  if (sitemapIndex && !options.forceReload) return sitemapIndex;
+  if (!options.forceReload && Date.now() < sitemapDownUntil) {
+    return sitemapIndex || new Map();
+  }
+  if (sitemapIndex && sitemapIndex.size > 0 && !options.forceReload) {
+    return sitemapIndex;
+  }
   if (sitemapIndexPromise && !options.forceReload) return sitemapIndexPromise;
 
   sitemapIndexPromise = (async () => {
     /** @type {Map<string, string>} */
     const map = new Map();
+    const sitemapTimeoutMs =
+      options.sitemapTimeoutMs ||
+      options.officialTimeoutMs ||
+      SITEMAP_FETCH_TIMEOUT_MS;
+    let hitTimeout = false;
     for (const sitemapUrl of SITEMAP_URLS) {
       try {
         const res = await fetchText(sitemapUrl, {
-          timeoutMs: options.timeoutMs || 60000,
-          retries: 1,
+          timeoutMs: sitemapTimeoutMs,
+          retries: 0,
         });
         if (!res.ok || !res.text) continue;
         const locs = [
@@ -735,15 +795,35 @@ async function loadSitemapIndex(options = {}) {
           if (!map.has(dash)) map.set(dash, loc);
           // Prefer en-in when we see it later in priority list — already first
         }
-      } catch {
+        // One good products.xml is enough — don't burn more official budget.
+        if (map.size > 0) break;
+      } catch (err) {
+        // Origin hang: abort remaining sitemaps so enrichSku can hit retailers.
+        if (isTimeoutError(err)) {
+          hitTimeout = true;
+          console.warn(
+            `  Longines sitemap timeout (${sitemapTimeoutMs}ms) — skipping remaining sitemaps`
+          );
+          break;
+        }
         /* try next sitemap */
       }
     }
+    if (hitTimeout && map.size === 0) {
+      sitemapDownUntil = Date.now() + SITEMAP_DOWN_COOLDOWN_MS;
+      sitemapIndex = null;
+      return new Map();
+    }
+    sitemapDownUntil = 0;
     sitemapIndex = map;
     return map;
   })();
 
-  return sitemapIndexPromise;
+  try {
+    return await sitemapIndexPromise;
+  } finally {
+    sitemapIndexPromise = null;
+  }
 }
 
 async function resolveProductUrl(sku, options = {}) {
@@ -752,6 +832,7 @@ async function resolveProductUrl(sku, options = {}) {
   if (options.refUrls && options.refUrls[n.compact]) {
     return options.refUrls[n.compact];
   }
+  if (REF_URLS[n.compact]) return REF_URLS[n.compact];
 
   const index = await loadSitemapIndex(options);
   const hit = index.get(n.dashed);
@@ -829,15 +910,20 @@ async function fetchProductHtml(sku, options = {}) {
   }
 
   let res;
+  const pdpTimeoutMs = officialTimeoutMs(options);
   try {
-    res = await fetchText(url, { timeoutMs: options.timeoutMs || 45000 });
+    res = await fetchText(url, {
+      timeoutMs: pdpTimeoutMs,
+      retries: 0,
+    });
   } catch (err) {
     const fp = fixturePathForSku(options.fixtureDir, sku);
     if (fp) return readFixtureHtml(fp, options.officialUrl || url);
-    throw Object.assign(
-      new Error(`fetch_failed: ${err.message} for ${url}`),
-      { code: "fetch_failed", sourceUrl: url }
-    );
+    const detail = isTimeoutError(err) ? "timeout" : err.message || "error";
+    throw Object.assign(new Error(`${detail} for ${url}`), {
+      code: "fetch_failed",
+      sourceUrl: url,
+    });
   }
 
   if (!res.ok || !res.text || res.text.length < 2000) {
@@ -925,7 +1011,7 @@ async function enrichSkuFromCollective(sku, options = {}) {
       resolveBySku: options.resolveCollectiveBySku !== false,
       brandHint: BRAND,
       dottedSku: normalized.dotted,
-      timeoutMs: options.timeoutMs,
+      timeoutMs: retailerTimeoutMs(options),
       delayMs: options.delayMs,
     });
     if (product.status !== "ok") return product;
@@ -960,11 +1046,14 @@ async function enrichSkuFromTataCliq(sku, options = {}) {
   const normalized = normalizeSku(sku);
   try {
     const product = await enrichFromTataCliq(normalized.compact, {
-      tataCliqUrl: options.tataCliqUrl || null,
+      tataCliqUrl:
+        options.tataCliqUrl ||
+        TATA_CLIQ_REF_URLS[normalized.compact] ||
+        null,
       resolveBySku: options.resolveTataCliqBySku !== false,
       brandHint: BRAND,
       dottedSku: normalized.dotted,
-      timeoutMs: options.timeoutMs,
+      timeoutMs: retailerTimeoutMs(options),
       delayMs: options.delayMs,
     });
     if (product.status !== "ok") return product;
@@ -1005,7 +1094,7 @@ async function enrichSkuFromTgtLuxe(sku, options = {}) {
       resolveBySku: options.resolveTgtLuxeBySku !== false,
       brandHint: BRAND,
       dottedSku: normalized.dotted,
-      timeoutMs: options.timeoutMs,
+      timeoutMs: retailerTimeoutMs(options),
       delayMs: options.delayMs,
     });
     if (product.status !== "ok") return product;
@@ -1102,53 +1191,68 @@ async function enrichSku(sku, options = {}) {
   }
 
   const attempts = {};
+  // Separate retailer budget from official timeoutMs (official may pass a tiny test budget).
+  const retailerBudget = retailerTimeoutMs(options);
+  const retailerOpts = {
+    ...options,
+    retailerTimeoutMs: retailerBudget,
+    timeoutMs: retailerBudget,
+  };
 
+  console.warn(
+    `  official miss (${officialResult.status}: ${officialResult.reason}); trying Collective / Tata / TGT in parallel (${retailerOpts.timeoutMs}ms)…`
+  );
+
+  const jobs = [];
   if (!options.skipCollective) {
-    console.warn(
-      `  official miss (${officialResult.status}: ${officialResult.reason}); trying The Collective…`
+    jobs.push(
+      enrichSkuFromCollective(sku, retailerOpts).then((r) => ({
+        id: "thecollective",
+        r,
+      }))
     );
-    const coll = await enrichSkuFromCollective(sku, options);
-    attempts.thecollective = {
-      status: coll.status,
-      reason: coll.reason || null,
-      sourceUrl: coll.sourceUrl || null,
-    };
-    if (coll.status === "ok") {
-      coll.officialFallbackReason = officialResult.reason;
-      return coll;
-    }
   }
-
   if (!options.skipTataCliq) {
-    console.warn(`  Collective miss; trying Tata Cliq Luxury…`);
-    const tata = await enrichSkuFromTataCliq(sku, options);
-    attempts.tatacliq = {
-      status: tata.status,
-      reason: tata.reason || null,
-      sourceUrl: tata.sourceUrl || null,
-    };
-    if (tata.status === "ok") {
-      tata.officialFallbackReason = officialResult.reason;
-      return tata;
-    }
+    jobs.push(
+      enrichSkuFromTataCliq(sku, retailerOpts).then((r) => ({
+        id: "tatacliq",
+        r,
+      }))
+    );
   }
-
   if (!options.skipTgtLuxe) {
-    console.warn(`  Tata Cliq miss; trying TGT Luxe…`);
-    const tgt = await enrichSkuFromTgtLuxe(sku, options);
-    attempts.tgtluxe = {
-      status: tgt.status,
-      reason: tgt.reason || null,
-      sourceUrl: tgt.sourceUrl || null,
+    jobs.push(
+      enrichSkuFromTgtLuxe(sku, retailerOpts).then((r) => ({
+        id: "tgtluxe",
+        r,
+      }))
+    );
+  }
+
+  const settled = await Promise.all(jobs);
+  for (const { id, r } of settled) {
+    attempts[id] = {
+      status: r.status,
+      reason: r.reason || null,
+      sourceUrl: r.sourceUrl || null,
     };
-    if (tgt.status === "ok") {
-      tgt.officialFallbackReason = officialResult.reason;
-      return tgt;
+  }
+
+  // Stable preference if several hit: Collective → Tata → TGT.
+  for (const id of ["thecollective", "tatacliq", "tgtluxe"]) {
+    const hit = settled.find((s) => s.id === id && s.r && s.r.status === "ok");
+    if (hit) {
+      hit.r.officialFallbackReason = officialResult.reason;
+      return hit.r;
     }
   }
 
-  if (!options.skipEthos) {
-    console.warn(`  TGT Luxe miss; trying Ethos…`);
+  // Ethos is opt-in only (usually CF 403; burned serial time on misses).
+  if (
+    !options.skipEthos &&
+    (options.forceEthos || options.ethosUrl)
+  ) {
+    console.warn(`  parallel retailers miss; trying Ethos (opt-in)…`);
     try {
       const { enrichFromEthos } = require("../lib/ethos");
       const {
@@ -1158,7 +1262,7 @@ async function enrichSku(sku, options = {}) {
         brandHint: BRAND,
         ethosUrl: options.ethosUrl || ETHOS_REF_URLS[normalized.compact] || null,
         fixtureDir: options.fixtureDir || path.join(__dirname, "..", "fixtures"),
-        timeoutMs: options.timeoutMs,
+        timeoutMs: retailerOpts.timeoutMs,
       });
       attempts.ethos = {
         status: ethos.status,
@@ -1184,6 +1288,7 @@ async function enrichSku(sku, options = {}) {
 
   return {
     ...officialResult,
+    officialFallbackReason: officialResult.reason,
     retailerAttempts: attempts,
   };
 }
@@ -1198,7 +1303,9 @@ module.exports = {
   SOURCE_TGT,
   LOCALE,
   SKU_TYPO_MAP,
+  REF_URLS,
   COLLECTIVE_REF_URLS,
+  TATA_CLIQ_REF_URLS,
   TGT_LUXE_REF_URLS,
   normalizeSku,
   resolveSkuTypo,

@@ -58,6 +58,12 @@ const REF_URLS = {
     "https://justintime.in/products/armani-exchange-lola-women-quartz-silver-dial-analog-stainless-steel-watch-ax5573",
   AX5583:
     "https://justintime.in/products/armani-exchange-women-quartz-silver-dial-analog-stainless-steel-watch-ax5583",
+  GW1061G2:
+    "https://justintime.in/products/guess-men-quartz-blue-dial-multi-function-stainless-steel-watch-gw1061g2",
+  NJ023253X:
+    "https://justintime.in/products/citizen-tsuyosa-men-automatic-green-dial-analog-stainless-steel-watch-nj0232-53x",
+  AO300904E:
+    "https://justintime.in/products/citizen-men-quartz-black-dial-analog-leather-watch-ao3009-04e",
 };
 
 function compactSku(raw) {
@@ -205,7 +211,16 @@ async function resolveJustInTimeUrlBySku(sku, options = {}) {
   }
 
   if (options.resolveBySku === false) return null;
-  for (const q of [...new Set([sku, compact, ...zeroOhAliases(compact)])]) {
+  // Shopify suggest often needs hyphenated forms (AO3009-04E) — compact alone misses.
+  const suggestQueries = [
+    sku,
+    compact,
+    ...zeroOhAliases(compact),
+    ...(options.styleCandidates || []),
+  ]
+    .filter(Boolean)
+    .map((q) => String(q).trim());
+  for (const q of [...new Set(suggestQueries)]) {
     const suggested = await suggestBySku(q, options);
     if (suggested?.url) return suggested;
     await sleep(options.delayMs || 150);
