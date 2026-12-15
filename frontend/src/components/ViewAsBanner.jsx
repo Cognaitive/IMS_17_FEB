@@ -10,7 +10,8 @@ const ViewAsBanner = () => {
   return (
     <div className="view-as-banner" role="status">
       <span className="view-as-banner-text">
-        Viewing as <strong>{viewAsStaff.name}</strong> — read only
+        Viewing as <strong>{viewAsStaff.name}</strong> — read only (Edit / Mark
+        USN sold hidden). Exit and log in as them to write.
       </span>
       <button type="button" className="view-as-banner-exit" onClick={exitViewAs}>
         Exit

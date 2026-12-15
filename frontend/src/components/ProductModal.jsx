@@ -54,6 +54,7 @@ const ProductModal = ({
   onScanTitan,
   onApprovePublish,
   enrichmentBusy = null,
+  onMarkUsnSold,
 }) => {
   const handleGetDetailsClick = onGetDetails || onScanBalmain || onScanTitan
   const { user } = useContext(AuthContext)
@@ -665,6 +666,25 @@ const ProductModal = ({
                       setFormData((prev) => ({ ...prev, availableUsns: next }))
                     }}
                   />
+                  {typeof onMarkUsnSold === 'function' && mode !== 'create' && (
+                    <button
+                      type="button"
+                      onClick={onMarkUsnSold}
+                      style={{
+                        marginTop: '0.5rem',
+                        border: '1px solid #0a1638',
+                        background: '#fff',
+                        color: '#0a1638',
+                        borderRadius: 4,
+                        padding: '0.4rem 0.75rem',
+                        cursor: 'pointer',
+                        fontSize: '13px',
+                        fontWeight: 600,
+                      }}
+                    >
+                      Mark USN sold…
+                    </button>
+                  )}
                 </div>
               )}
               <div className="form-group">

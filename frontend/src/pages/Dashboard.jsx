@@ -8,6 +8,7 @@ import { AuthContext } from '../context/AuthContext'
 import ViewAsPicker from '../components/ViewAsPicker'
 import { getDisplayBrand } from '../utils/brandUtils'
 import { canEditProducts as canEditProductsFor, isStoreAdmin } from '../utils/roles'
+import { isUsnBrand } from '../utils/usn'
 import {
   isEnrichableProduct,
   formatEnrichmentToast,
@@ -27,6 +28,7 @@ import {
   reportProductMismatch,
 } from '../services/productService'
 import MismatchReportModal from '../components/MismatchReportModal'
+import MarkUsnSoldModal from '../components/MarkUsnSoldModal'
 import { saveWithInventoryGuard } from '../utils/saveWithInventoryGuard'
 import { saveWithBrandSkuGuard } from '../utils/saveWithBrandSkuGuard'
 import {
@@ -101,6 +103,8 @@ const Dashboard = () => {
   const [bulkProgress, setBulkProgress] = useState(null)
   const [mismatchProduct, setMismatchProduct] = useState(null)
   const [mismatchSubmitting, setMismatchSubmitting] = useState(false)
+  const [showMarkUsnSold, setShowMarkUsnSold] = useState(false)
+  const [markUsnProduct, setMarkUsnProduct] = useState(null)
 
   // Debounce search input (500ms)
   const debouncedSearch = useDebounce(filters.search, 500)
@@ -673,6 +677,14 @@ const Dashboard = () => {
           onCreateProduct={handleCreateProduct}
           onExportCSV={handleOpenExport}
           onImportCSV={() => setShowImportModal(true)}
+          onMarkUsnSold={
+            canEditProducts
+              ? () => {
+                  setMarkUsnProduct(null)
+                  setShowMarkUsnSold(true)
+                }
+              : undefined
+          }
         />
 
         {(user?.canViewStats !== false) && <MobileStatsBar stats={stats} />}
@@ -860,6 +872,30 @@ const Dashboard = () => {
           submitting={mismatchSubmitting}
         />
 
+        <MarkUsnSoldModal
+          isOpen={showMarkUsnSold}
+          product={markUsnProduct}
+          onClose={() => {
+            setShowMarkUsnSold(false)
+            setMarkUsnProduct(null)
+          }}
+          onSold={(updatedProduct) => {
+            queryClient.invalidateQueries({ queryKey: productKeys.all })
+            if (updatedProduct?._id) {
+              setSelectedProduct((prev) =>
+                prev && String(prev._id) === String(updatedProduct._id)
+                  ? { ...prev, availableUsns: updatedProduct.availableUsns }
+                  : prev
+              )
+              setMarkUsnProduct((prev) =>
+                prev && String(prev._id) === String(updatedProduct._id)
+                  ? { ...prev, availableUsns: updatedProduct.availableUsns }
+                  : prev
+              )
+            }
+          }}
+        />
+
         <DeleteConfirmModal
           isOpen={showDeleteConfirm}
           onClose={handleCancelDelete}
@@ -886,6 +922,16 @@ const Dashboard = () => {
             dynamicCaseShapes={dynamicCaseShapes}
             dynamicStrapMaterials={dynamicStrapMaterials}
             canEditSeo={canEditSeo}
+            onMarkUsnSold={
+              canEditProducts &&
+              selectedProduct &&
+              isUsnBrand(selectedProduct.brand)
+                ? () => {
+                    setMarkUsnProduct(selectedProduct)
+                    setShowMarkUsnSold(true)
+                  }
+                : undefined
+            }
           />
         )}
 
@@ -927,6 +973,18 @@ const Dashboard = () => {
             />
           </div>
           <div className="header-actions">
+            {canEditProducts && (
+              <button
+                onClick={() => {
+                  setMarkUsnProduct(null)
+                  setShowMarkUsnSold(true)
+                }}
+                className="btn-activity-history"
+                title="Mark Longines / Rado / Tissot serial sold"
+              >
+                Mark USN sold
+              </button>
+            )}
             <button
               onClick={() => navigate('/new-listings')}
               className="btn-activity-history"
@@ -1278,6 +1336,16 @@ const Dashboard = () => {
               : undefined
           }
           enrichmentBusy={enrichmentBusy}
+          onMarkUsnSold={
+            canEditProducts &&
+            selectedProduct &&
+            isUsnBrand(selectedProduct.brand)
+              ? () => {
+                  setMarkUsnProduct(selectedProduct)
+                  setShowMarkUsnSold(true)
+                }
+              : undefined
+          }
         />
       )}
 
@@ -1287,6 +1355,30 @@ const Dashboard = () => {
         onSubmit={handleSubmitMismatchReport}
         product={mismatchProduct}
         submitting={mismatchSubmitting}
+      />
+
+      <MarkUsnSoldModal
+        isOpen={showMarkUsnSold}
+        product={markUsnProduct}
+        onClose={() => {
+          setShowMarkUsnSold(false)
+          setMarkUsnProduct(null)
+        }}
+        onSold={(updatedProduct) => {
+          queryClient.invalidateQueries({ queryKey: productKeys.all })
+          if (updatedProduct?._id) {
+            setSelectedProduct((prev) =>
+              prev && String(prev._id) === String(updatedProduct._id)
+                ? { ...prev, availableUsns: updatedProduct.availableUsns }
+                : prev
+            )
+            setMarkUsnProduct((prev) =>
+              prev && String(prev._id) === String(updatedProduct._id)
+                ? { ...prev, availableUsns: updatedProduct.availableUsns }
+                : prev
+            )
+          }
+        }}
       />
 
       <DeleteConfirmModal

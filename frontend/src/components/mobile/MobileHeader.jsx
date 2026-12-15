@@ -5,7 +5,14 @@ import { canEditProducts, isStoreAdmin } from '../../utils/roles'
 import ViewAsPicker from '../ViewAsPicker'
 import './MobileHeader.css'
 
-const MobileHeader = ({ user, onLogout, onCreateProduct, onExportCSV, onImportCSV }) => {
+const MobileHeader = ({
+  user,
+  onLogout,
+  onCreateProduct,
+  onExportCSV,
+  onImportCSV,
+  onMarkUsnSold,
+}) => {
   const navigate = useNavigate()
   const { canAccessMyStore, isViewAs, realUser } = useContext(AuthContext)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -23,6 +30,7 @@ const MobileHeader = ({ user, onLogout, onCreateProduct, onExportCSV, onImportCS
     if (action === 'create') onCreateProduct()
     else if (action === 'export') onExportCSV()
     else if (action === 'import') onImportCSV()
+    else if (action === 'markusn') onMarkUsnSold?.()
     else if (action === 'newlistings') navigate('/new-listings')
     else if (action === 'enrichment') navigate('/enrichment-status')
     else if (action === 'activity') navigate('/activity-history')
@@ -73,6 +81,12 @@ const MobileHeader = ({ user, onLogout, onCreateProduct, onExportCSV, onImportCS
               <button className="mobile-menu-item" onClick={() => handleMenuAction('import')}>
                 <span className="menu-icon">📥</span>
                 <span>Import CSV</span>
+              </button>
+            )}
+            {typeof onMarkUsnSold === 'function' && (
+              <button className="mobile-menu-item" onClick={() => handleMenuAction('markusn')}>
+                <span className="menu-icon">🏷️</span>
+                <span>Mark USN sold</span>
               </button>
             )}
             <button className="mobile-menu-item" onClick={() => handleMenuAction('export')}>
