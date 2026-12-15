@@ -11,7 +11,7 @@
  *   1. Fixture / htmlPath when preferFixture
  *   2. Magento GraphQL on api.ecom.longines.com (fast; avoids AbortError on HTML PDP)
  *   3. HTML PDP via REF_URLS → sitemap → slug probe (slow fallback)
- *   4. On official miss: The Collective → Tata Cliq Luxury → TGT Luxe
+ *   4. On official miss: Collective + Tata + TGT in parallel (short timeout; Ethos opt-in)
  *
  * Specs + images from GraphQL product + attributeMetadata (same fields as
  * __NEXT_DATA__ ProductPageDocument / Additional / ProductAttributes).
@@ -142,6 +142,15 @@ const COLLECTIVE_REF_URLS = {
     "https://www.thecollective.in/p/men-silver-master-collection-watch-l27734716-1006973.html",
 };
 
+/**
+ * Known Tata Cliq Luxury PDPs when SKU search is flaky (compact → clean PDP).
+ * L52554706: official longines.com often aborts; Tata has DolceVita L5.255.4.70.6.
+ */
+const TATA_CLIQ_REF_URLS = {
+  L52554706:
+    "https://luxury.tatacliq.com/longines-dolcevita-quartz-women-32-mm-l52554706/p-mp000000032963744",
+};
+
 /** Known TGT Luxe PDPs when suggest/catalog is flaky (compact → URL). */
 const TGT_LUXE_REF_URLS = {
   L23575707:
@@ -161,6 +170,14 @@ const SITEMAP_URLS = [
   `${SITE_ORIGIN}/en-us/sitemap/products.xml`,
   `${SITE_ORIGIN}/sitemap/products.xml`,
 ];
+
+/** Per-retailer budget after official miss (Collective / Tata / TGT run parallel). */
+const RETAILER_FALLBACK_TIMEOUT_MS = 12000;
+
+function retailerTimeoutMs(options = {}) {
+  if (options.retailerTimeoutMs != null) return options.retailerTimeoutMs;
+  return RETAILER_FALLBACK_TIMEOUT_MS;
+}
 
 /** @type {Map<string, string>|null} dashSku → preferred PDP URL */
 let sitemapIndex = null;
@@ -1373,7 +1390,9 @@ async function enrichSkuFromTataCliq(sku, options = {}) {
   const normalized = normalizeSku(sku);
   try {
     const product = await enrichFromTataCliq(normalized.compact, {
-      tataCliqUrl: options.tataCliqUrl || null,
+      tataCliqUrl: options.tataCliqUrl ||
+        TATA_CLIQ_REF_URLS[normalized.compact] ||
+        null,
       resolveBySku: options.resolveTataCliqBySku !== false,
       brandHint: BRAND,
       dottedSku: normalized.dotted,
@@ -1552,64 +1571,67 @@ async function enrichSku(sku, options = {}) {
     return officialResult;
   }
 
-  const attempts = {};
+  const retailerOpts = {
+    ...options,
+    timeoutMs: retailerTimeoutMs(options),
+  };
+  console.warn(
+    `  official miss (${officialResult.status}: ${officialResult.reason}); trying Collective / Tata / TGT in parallel (${retailerOpts.timeoutMs}ms)…`
+  );
 
+  const jobs = [];
   if (!options.skipCollective) {
-    console.warn(
-      `  official miss (${officialResult.status}: ${officialResult.reason}); trying The Collective…`
+    jobs.push(
+      enrichSkuFromCollective(sku, retailerOpts).then((r) => ({
+        id: "thecollective",
+        product: r,
+      }))
     );
-    const coll = await enrichSkuFromCollective(sku, options);
-    attempts.thecollective = {
-      status: coll.status,
-      reason: coll.reason || null,
-      sourceUrl: coll.sourceUrl || null,
-    };
-    if (coll.status === "ok") {
-      coll.officialFallbackReason = officialResult.reason;
-      return coll;
-    }
   }
-
   if (!options.skipTataCliq) {
-    console.warn(`  Collective miss; trying Tata Cliq Luxury…`);
-    const tata = await enrichSkuFromTataCliq(sku, options);
-    attempts.tatacliq = {
-      status: tata.status,
-      reason: tata.reason || null,
-      sourceUrl: tata.sourceUrl || null,
-    };
-    if (tata.status === "ok") {
-      tata.officialFallbackReason = officialResult.reason;
-      return tata;
-    }
+    jobs.push(
+      enrichSkuFromTataCliq(sku, retailerOpts).then((r) => ({
+        id: "tatacliq",
+        product: r,
+      }))
+    );
   }
-
   if (!options.skipTgtLuxe) {
-    console.warn(`  Tata Cliq miss; trying TGT Luxe…`);
-    const tgt = await enrichSkuFromTgtLuxe(sku, options);
-    attempts.tgtluxe = {
-      status: tgt.status,
-      reason: tgt.reason || null,
-      sourceUrl: tgt.sourceUrl || null,
+    jobs.push(
+      enrichSkuFromTgtLuxe(sku, retailerOpts).then((r) => ({
+        id: "tgtluxe",
+        product: r,
+      }))
+    );
+  }
+
+  const settled = await Promise.all(jobs);
+  const attempts = {};
+  for (const { id, product } of settled) {
+    attempts[id] = {
+      status: product.status,
+      reason: product.reason || null,
+      sourceUrl: product.sourceUrl || null,
     };
-    if (tgt.status === "ok") {
-      tgt.officialFallbackReason = officialResult.reason;
-      return tgt;
+    if (product.status === "ok") {
+      product.officialFallbackReason = officialResult.reason;
+      product.retailerAttempts = attempts;
+      return product;
     }
   }
 
-  if (!options.skipEthos) {
-    console.warn(`  TGT Luxe miss; trying Ethos…`);
+  if (!options.skipEthos && options.ethosOptIn) {
+    console.warn(`  parallel retailers miss; trying Ethos (opt-in)…`);
     try {
       const { enrichFromEthos } = require("../lib/ethos");
       const {
         ETHOS_REF_URLS,
       } = require("../lib/retailerFallback");
-      const ethos = await enrichFromEthos(normalized.compact, {
+      const ethos = await enrichFromEthos(normalizeSku(sku).compact, {
         brandHint: BRAND,
-        ethosUrl: options.ethosUrl || ETHOS_REF_URLS[normalized.compact] || null,
+        ethosUrl: options.ethosUrl || ETHOS_REF_URLS[normalizeSku(sku).compact] || null,
         fixtureDir: options.fixtureDir || path.join(__dirname, "..", "fixtures"),
-        timeoutMs: options.timeoutMs,
+        timeoutMs: retailerTimeoutMs(options),
       });
       attempts.ethos = {
         status: ethos.status,
@@ -1623,6 +1645,7 @@ async function enrichSku(sku, options = {}) {
           ethos.warnings.push("india_retailer_ethos_fallback");
         }
         auditProductImages(ethos);
+        ethos.retailerAttempts = attempts;
         return ethos;
       }
     } catch (err) {
@@ -1640,6 +1663,7 @@ async function enrichSku(sku, options = {}) {
   };
 }
 
+
 module.exports = {
   BRAND,
   SITE_ORIGIN,
@@ -1653,6 +1677,7 @@ module.exports = {
   SKU_TYPO_MAP,
   REF_URLS,
   COLLECTIVE_REF_URLS,
+  TATA_CLIQ_REF_URLS,
   TGT_LUXE_REF_URLS,
   normalizeSku,
   resolveSkuTypo,

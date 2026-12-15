@@ -217,7 +217,10 @@ function normalizeTataCliqUrl(urlOrId) {
   if (/^p-mp\d+$/i.test(raw)) {
     return `${TATA_ORIGIN}/${raw.toLowerCase()}`;
   }
-  if (/^https?:\/\//i.test(raw)) return raw.split("#")[0];
+  if (/^https?:\/\//i.test(raw)) {
+    // Strip tracking/query + hash so forced PDPs and search hits stay clean.
+    return raw.split(/[?#]/)[0];
+  }
   if (raw.startsWith("/")) return absUrl(raw);
   if (/\/p-mp\d+/i.test(raw)) return absUrl(`/${raw.replace(/^\//, "")}`);
   return null;

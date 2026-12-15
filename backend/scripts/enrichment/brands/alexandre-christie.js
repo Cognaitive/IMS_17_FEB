@@ -1,19 +1,20 @@
 "use strict";
 
 /**
- * Alexandre Christie enrichment — retailer-first (official site CF-blocked).
+ * Alexandre Christie enrichment — India Shopify + retailer fallback.
  *
- * Official: https://www.alexandrechristie.com/ (Node often gets HTTP 403 / CF).
- * Prefer official PDP only when a URL or fixture is provided.
+ * Official .com: https://www.alexandrechristie.com/ (Node often HTTP 403 / CF).
+ * India brand store: https://alexandrechristie.in/ (Shopify; working for Node).
  *
  * Resolve order:
  *   1. options.officialUrl / CSV official_url / REF_URLS / fixture
- *   2. On official miss (or no discoverable official): luxury retailer chain
- *      Collective → Tata Cliq Luxury → TGT Luxe → Ethos
+ *   2. alexandrechristie.in (suggest → handle guess → products.json catalog)
+ *   3. Luxury retailer chain: Collective → Tata Cliq → JIT → TGT → Ethos
  *   Tata Cliq always stays in the chain (lib/retailerFallback.js).
  *
  * First SKU: 2B58BFBROBO (Passion Quartz Multifunction Women 36 mm)
  *   Tata Cliq: …/alexandre-christie-passion-quartz-multifunction-women-36-mm-2b58bfbrobo/p-mp000000032996347
+ * India example: 2B58BFBRGGN → …/products/2b58bfbrggn-womens-multifunction-quartz-watch-36mm
  *
  * Prefer brand-site CDN when available; retailer images otherwise. No auto-publish.
  */
@@ -31,6 +32,11 @@ const {
   mapTataCliqProduct,
   looksLikeTataCliqPdp,
 } = require("../lib/tatacliq");
+const {
+  enrichFromAlexandreChristieIn,
+  SOURCE_ID: SOURCE_AC_IN,
+  AC_IN_ORIGIN,
+} = require("../lib/alexandrechristieIn");
 
 const BRAND = "Alexandre Christie";
 const SITE_ORIGIN = "https://www.alexandrechristie.com";
@@ -313,8 +319,45 @@ async function enrichFromRetailerFallback(sku, options = {}) {
   return polishRetailerProduct(product, normalized);
 }
 
+async function enrichFromIndiaShopify(sku, options = {}) {
+  const normalized = normalizeSku(sku);
+  try {
+    const product = await enrichFromAlexandreChristieIn(sku, {
+      ...options,
+      brandHint: BRAND,
+      acInUrl: options.acInUrl || options.alexandreChristieInUrl || null,
+    });
+    if (!product || product.status !== "ok") return product;
+    return polishRetailerProduct(product, normalized);
+  } catch (err) {
+    return {
+      status: err.code || "error",
+      sku: normalized.compact,
+      brand: BRAND,
+      source: SOURCE_AC_IN,
+      reason: err.message,
+      sourceUrl: err.sourceUrl || null,
+      scrapedAt: new Date().toISOString(),
+    };
+  }
+}
+
 async function enrichSku(sku, options = {}) {
   const normalized = normalizeSku(sku);
+
+  if (options.acInOnly || options.alexandreChristieInOnly) {
+    const india = await enrichFromIndiaShopify(sku, options);
+    if (india && india.status === "ok") return india;
+    return {
+      status: "not_found",
+      sku: normalized.compact,
+      brand: BRAND,
+      source: SOURCE_AC_IN,
+      reason: (india && india.reason) || "alexandrechristie.in-only scrape failed",
+      sourceUrl: (india && india.sourceUrl) || null,
+      scrapedAt: new Date().toISOString(),
+    };
+  }
 
   if (
     options.collectiveOnly ||
@@ -381,8 +424,13 @@ async function enrichSku(sku, options = {}) {
           scrapedAt: new Date().toISOString(),
         };
       }
-      // fall through to retailers
+      // fall through to India Shopify / retailers
     }
+  }
+
+  if (!options.skipIndiaShopify) {
+    const india = await enrichFromIndiaShopify(sku, options);
+    if (india && india.status === "ok") return india;
   }
 
   if (!options.skipRetailerFallback) {
@@ -396,7 +444,7 @@ async function enrichSku(sku, options = {}) {
     brand: BRAND,
     source: SOURCE_OFFICIAL,
     reason:
-      "No official PDP (CF) and retailer chain missed — pass --tatacliq-url or add REF",
+      "No alexandrechristie.in / official PDP (CF) and retailer chain missed — pass --tatacliq-url or add REF",
     sourceUrl: null,
     scrapedAt: new Date().toISOString(),
   };
@@ -405,7 +453,9 @@ async function enrichSku(sku, options = {}) {
 module.exports = {
   BRAND,
   SITE_ORIGIN,
+  AC_IN_ORIGIN,
   SOURCE_OFFICIAL,
+  SOURCE_AC_IN,
   SOURCE_COLLECTIVE,
   SOURCE_TATA,
   SOURCE_TGT,
@@ -416,6 +466,7 @@ module.exports = {
   skuMatchKeys,
   polishRetailerProduct,
   enrichFromRetailerFallback,
+  enrichFromIndiaShopify,
   enrichSku,
   enrichFromTataCliq,
 };
