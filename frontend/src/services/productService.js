@@ -59,8 +59,8 @@ export const getProductUsnAcquisitions = async (id, params = {}) => {
 }
 
 /** Mark USNs sold on a product (walk-in / IMS). */
-export const markProductUsnsSold = async (id, { usns, soldAt } = {}) => {
-  const response = await api.post(`/products/${id}/usn-sales`, { usns, soldAt })
+export const markProductUsnsSold = async (id, { usns, soldAt, note } = {}) => {
+  const response = await api.post(`/products/${id}/usn-sales`, { usns, soldAt, note })
   return response.data
 }
 

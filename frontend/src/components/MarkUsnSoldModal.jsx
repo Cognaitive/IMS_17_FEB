@@ -91,8 +91,11 @@ export default function MarkUsnSoldModal({
   const [typedUsn, setTypedUsn] = useState('')
   const [soldDate, setSoldDate] = useState(todayIsoDate())
   const [bulkText, setBulkText] = useState('')
+  const [note, setNote] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [resultMsg, setResultMsg] = useState('')
+  const [resultTone, setResultTone] = useState('ok')
+  const [queuedRows, setQueuedRows] = useState([])
   const [acquisitionByUsn, setAcquisitionByUsn] = useState(null)
 
   useEffect(() => {
@@ -104,7 +107,10 @@ export default function MarkUsnSoldModal({
     setTypedUsn('')
     setSoldDate(todayIsoDate())
     setBulkText('')
+    setNote('')
     setResultMsg('')
+    setResultTone('ok')
+    setQueuedRows([])
     setAcquisitionByUsn(null)
     let cancelled = false
     if (initialProduct?._id) {
@@ -223,25 +229,35 @@ export default function MarkUsnSoldModal({
     }
     setSubmitting(true)
     setResultMsg('')
+    setQueuedRows([])
     try {
       const res = await markProductUsnsSold(product._id, {
         usns,
         soldAt: soldAtFromDateInput(soldDate),
+        note: note.trim() || undefined,
       })
       const data = res?.data || res
+      const queued = Array.isArray(data.queued) ? data.queued : []
+      const soldCount = (data.soldNew || []).length
       const next = {
         ...product,
-        availableUsns: data.availableUsns || [],
+        availableUsns: data.availableUsns ?? product.availableUsns,
+        ...(data.inventory != null ? { inventory: data.inventory } : {}),
       }
       setProduct(next)
       setSelectedUsns([])
       setTypedUsn('')
-      const n = (data.soldNew || data.soldUsns || usns).length
-      const msg = `Marked ${n} sold${
-        data.alreadySold?.length ? ` (${data.alreadySold.length} already recorded)` : ''
-      }`
+      const alreadyCount = (data.alreadySold || []).length
+      const msg =
+        res?.message ||
+        (queued.length && !soldCount
+          ? 'Not sold; queued for approval'
+          : `Marked ${soldCount} sold`)
       setResultMsg(msg)
-      toast.success(msg)
+      setResultTone(queued.length ? 'warn' : 'ok')
+      setQueuedRows(queued)
+      if (soldCount > 0 || (alreadyCount > 0 && !queued.length)) toast.success(msg)
+      else toast(msg)
       onSold?.(next, data)
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Could not mark sold')
@@ -257,29 +273,40 @@ export default function MarkUsnSoldModal({
     }
     setSubmitting(true)
     setResultMsg('')
+    setQueuedRows([])
     try {
       const res = await markUsnsSoldBySku({
         bulkText,
         soldAt: soldAtFromDateInput(soldDate),
+        note: note.trim() || undefined,
       })
       const data = res?.data || res
-      const ok = data.results?.length || 0
+      const queued = Array.isArray(data.queued) ? data.queued : []
       const fail = data.failures?.length || 0
       const soldCount = (data.results || []).reduce(
-        (n, r) => n + (r.soldNew?.length || r.soldUsns?.length || 0),
+        (n, r) => n + (r.soldNew?.length || 0),
         0
       )
-      const msg = `Sold ${soldCount} USN(s) across ${ok} SKU(s)${
-        fail ? ` · ${fail} failed` : ''
-      }`
+      const msg = [
+        res?.message ||
+          (queued.length && !soldCount
+            ? 'Not sold; queued for approval'
+            : `Marked ${soldCount} sold`),
+        fail ? `${fail} not queued` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
       setResultMsg(msg)
-      if (ok) toast.success(msg)
-      else toast.error(data.failures?.[0]?.message || 'Nothing marked sold')
+      setResultTone(queued.length ? 'warn' : 'ok')
+      setQueuedRows(queued)
+      if (soldCount > 0) toast.success(msg)
+      else if (queued.length) toast(msg)
+      else toast.error(data.failures?.[0]?.message || msg || 'Nothing marked sold')
       if (fail && data.failures?.length) {
         console.warn('USN mark-sold failures', data.failures)
       }
       onSold?.(null, data)
-      if (ok) setBulkText('')
+      if (soldCount > 0 && !queued.length && !fail) setBulkText('')
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Bulk mark sold failed')
     } finally {
@@ -299,8 +326,9 @@ export default function MarkUsnSoldModal({
         <div className="mark-usn-header">
           <h3 id="mark-usn-title">Mark USN sold</h3>
           <p className="mark-usn-sub">
-            Longines / Rado / Tissot — records sale history and removes the
-            serial from available stock.
+            Longines / Rado / Tissot — records the sale, removes the serial
+            from available stock, and reduces inventory by 1. A serial that
+            cannot be sold is queued for approval.
           </p>
           <button
             type="button"
@@ -347,6 +375,19 @@ export default function MarkUsnSoldModal({
             Today
           </button>
         </div>
+
+        <label className="mark-usn-label" htmlFor="mark-usn-note">
+          Note (optional)
+        </label>
+        <textarea
+          id="mark-usn-note"
+          className="mark-usn-note"
+          rows={2}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="Saved on the mismatch queue if this serial cannot be sold"
+          disabled={submitting}
+        />
 
         {tab === 'single' ? (
           <div className="mark-usn-body">
@@ -437,7 +478,7 @@ export default function MarkUsnSoldModal({
                   type="text"
                   value={typedUsn}
                   onChange={(e) => setTypedUsn(e.target.value)}
-                  placeholder="Must match an available USN"
+                  placeholder="Available serial, or one to queue if it is not"
                   disabled={submitting}
                   autoComplete="off"
                 />
@@ -486,7 +527,22 @@ export default function MarkUsnSoldModal({
           </div>
         )}
 
-        {resultMsg ? <p className="mark-usn-result">{resultMsg}</p> : null}
+        {resultMsg ? (
+          <div className={`mark-usn-result${resultTone === 'warn' ? ' warn' : ''}`}>
+            <p>{resultMsg}</p>
+            {queuedRows.length ? (
+              <ul className="mark-usn-queued">
+                {queuedRows.map((row) => (
+                  <li key={row.reportId || `${row.sku}:${row.usn}`}>
+                    {row.sku ? `${row.sku} · ` : ''}
+                    {row.usn}: not sold; queued for approval
+                    {row.reason ? ` (${row.reason})` : ''}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   )

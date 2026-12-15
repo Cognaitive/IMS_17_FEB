@@ -5,6 +5,7 @@ const {
   USN_MANDATORY,
   isUsnBrand,
   normalizeUsnList,
+  inventoryAfterUsnSales,
 } = require("../utils/usn");
 
 /** Prefer purchase_invoice over stock_excel when resolving acquiredAt. */
@@ -254,8 +255,10 @@ async function applyOrderItemSoldUsns({
 }
 
 /**
- * Walk-in / IMS manual sale (no order): remove USNs from product.availableUsns
- * and insert UsnSale rows. Idempotent on product+usn (non-voided).
+ * Walk-in / IMS manual sale (no order): remove available USNs, insert UsnSale
+ * rows, and decrement Product.inventory by 1 per newly sold USN (floor 0).
+ * USNs that are not available are returned as `unavailable` (not a hard failure)
+ * so the caller can queue them for approval. Idempotent on product+usn.
  */
 async function markManualUsnsSold({
   product,
@@ -268,40 +271,71 @@ async function markManualUsnsSold({
     return { ok: false, message: "Product brand does not support USN tracking" };
   }
 
-  let chosen = normalizeUsnList(requestedUsns);
-  if (chosen.length === 0) {
+  const requested = normalizeUsnList(requestedUsns);
+  if (requested.length === 0) {
     return { ok: false, message: "At least one USN is required" };
   }
 
   const available = normalizeUsnList(product.availableUsns);
   const availableLower = new Map(available.map((u) => [u.toLowerCase(), u]));
-  const missing = chosen.filter((u) => !availableLower.has(u.toLowerCase()));
-  if (missing.length > 0) {
-    return {
-      ok: false,
-      message: `USN(s) not available on product: ${missing.join(", ")}`,
-    };
+  const missing = requested.filter((u) => !availableLower.has(u.toLowerCase()));
+  let chosen = requested
+    .filter((u) => availableLower.has(u.toLowerCase()))
+    .map((u) => availableLower.get(u.toLowerCase()) || u);
+
+  let unavailable = [];
+  if (missing.length) {
+    const soldRows = await UsnSale.find({
+      product: product._id,
+      usn: { $in: missing },
+      voided: { $ne: true },
+    })
+      .select("usn")
+      .lean();
+    const soldMissing = new Set(
+      soldRows.map((r) => String(r.usn || "").toLowerCase()).filter(Boolean)
+    );
+    unavailable = missing.map((usn) => ({
+      usn,
+      sku: product.sku || "",
+      reason: soldMissing.has(usn.toLowerCase())
+        ? "Already sold"
+        : "USN not on this product",
+    }));
   }
 
-  chosen = chosen.map((u) => availableLower.get(u.toLowerCase()) || u);
-
-  const existing = await UsnSale.find({
-    product: product._id,
-    usn: { $in: chosen },
-    voided: { $ne: true },
-  })
-    .select("usn")
-    .lean();
+  const existing = chosen.length
+    ? await UsnSale.find({
+        product: product._id,
+        usn: { $in: chosen },
+        voided: { $ne: true },
+      })
+        .select("usn")
+        .lean()
+    : [];
   const alreadySet = new Set(
     existing.map((r) => String(r.usn || "").toLowerCase()).filter(Boolean)
   );
   const alreadySold = chosen.filter((u) => alreadySet.has(u.toLowerCase()));
   const toInsert = chosen.filter((u) => !alreadySet.has(u.toLowerCase()));
 
+  const beforeInventory = Number(product.inventory);
+  const safeBefore = Number.isFinite(beforeInventory) ? beforeInventory : 0;
+  const nextInventory = inventoryAfterUsnSales(safeBefore, toInsert.length);
+  const inventoryDecremented = toInsert.length ? safeBefore - nextInventory : 0;
+
   const removeSet = new Set(chosen.map((u) => u.toLowerCase()));
   const nextAvailable = available.filter((u) => !removeSet.has(u.toLowerCase()));
+  let dirty = false;
   if (nextAvailable.length !== available.length) {
     product.availableUsns = nextAvailable;
+    dirty = true;
+  }
+  if (toInsert.length && product.inventory !== nextInventory) {
+    product.inventory = nextInventory;
+    dirty = true;
+  }
+  if (dirty) {
     await product.save();
   }
 
@@ -336,7 +370,10 @@ async function markManualUsnsSold({
     soldUsns: chosen,
     soldNew: toInsert,
     alreadySold,
+    unavailable,
     availableUsns: nextAvailable,
+    inventory: toInsert.length ? nextInventory : safeBefore,
+    inventoryDecremented,
     soldAt: when,
   };
 }

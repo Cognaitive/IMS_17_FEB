@@ -883,12 +883,12 @@ const Dashboard = () => {
             if (updatedProduct?._id) {
               setSelectedProduct((prev) =>
                 prev && String(prev._id) === String(updatedProduct._id)
-                  ? { ...prev, availableUsns: updatedProduct.availableUsns }
+                  ? { ...prev, availableUsns: updatedProduct.availableUsns, ...(updatedProduct.inventory != null ? { inventory: updatedProduct.inventory } : {}) }
                   : prev
               )
               setMarkUsnProduct((prev) =>
                 prev && String(prev._id) === String(updatedProduct._id)
-                  ? { ...prev, availableUsns: updatedProduct.availableUsns }
+                  ? { ...prev, availableUsns: updatedProduct.availableUsns, ...(updatedProduct.inventory != null ? { inventory: updatedProduct.inventory } : {}) }
                   : prev
               )
             }
@@ -1368,12 +1368,12 @@ const Dashboard = () => {
           if (updatedProduct?._id) {
             setSelectedProduct((prev) =>
               prev && String(prev._id) === String(updatedProduct._id)
-                ? { ...prev, availableUsns: updatedProduct.availableUsns }
+                ? { ...prev, availableUsns: updatedProduct.availableUsns, ...(updatedProduct.inventory != null ? { inventory: updatedProduct.inventory } : {}) }
                 : prev
             )
             setMarkUsnProduct((prev) =>
               prev && String(prev._id) === String(updatedProduct._id)
-                ? { ...prev, availableUsns: updatedProduct.availableUsns }
+                ? { ...prev, availableUsns: updatedProduct.availableUsns, ...(updatedProduct.inventory != null ? { inventory: updatedProduct.inventory } : {}) }
                 : prev
             )
           }

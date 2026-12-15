@@ -259,7 +259,9 @@ const MismatchQueue = () => {
                     <td>{formatDate(row.createdAt)}</td>
                     <td>
                       <span className={`mismatch-status mismatch-status-${row.status}`}>
-                        {row.status}
+                        {row.kind === 'usn_sale' && row.status === 'pending'
+                          ? 'pending approval'
+                          : row.status}
                       </span>
                       {row.isPublished ? (
                         <div className="admin-email">published</div>
@@ -280,14 +282,21 @@ const MismatchQueue = () => {
                       </div>
                     </td>
                     <td>
-                      <a
-                        href={row.competitorUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mismatch-url"
-                      >
-                        {row.proposal?.source || 'Open URL'}
-                      </a>
+                      {row.kind === 'usn_sale' ? (
+                        <span>
+                          USN {row.usn || '—'}
+                          {row.reason ? ` · ${row.reason}` : ''}
+                        </span>
+                      ) : (
+                        <a
+                          href={row.competitorUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mismatch-url"
+                        >
+                          {row.proposal?.source || 'Open URL'}
+                        </a>
+                      )}
                     </td>
                     <td>
                       <button
@@ -364,12 +373,28 @@ const MismatchQueue = () => {
               <p>
                 <strong>When:</strong> {formatDate(selected.createdAt)}
               </p>
-              <p>
-                <strong>Competitor URL:</strong>{' '}
-                <a href={selected.competitorUrl} target="_blank" rel="noreferrer">
-                  {selected.competitorUrl}
-                </a>
-              </p>
+              {selected.kind === 'usn_sale' ? (
+                <>
+                  <p>
+                    <strong>USN:</strong> {selected.usn || '—'}
+                  </p>
+                  <p>
+                    <strong>Reason:</strong> {selected.reason || 'USN not available'}
+                  </p>
+                  <p>
+                    <strong>Requested sale date:</strong>{' '}
+                    {formatDate(selected.requestedSoldAt)}
+                  </p>
+                  <p>Not sold. Pending approval in this queue.</p>
+                </>
+              ) : (
+                <p>
+                  <strong>Competitor URL:</strong>{' '}
+                  <a href={selected.competitorUrl} target="_blank" rel="noreferrer">
+                    {selected.competitorUrl}
+                  </a>
+                </p>
+              )}
               {selected.note ? (
                 <p>
                   <strong>Note:</strong> {selected.note}
@@ -402,7 +427,8 @@ const MismatchQueue = () => {
             </div>
             <div className="mismatch-detail-actions">
               {['pending', 'proposed'].includes(selected.status) &&
-              selected.isPublished ? (
+              selected.isPublished &&
+              selected.kind !== 'usn_sale' ? (
                 <button
                   type="button"
                   className="btn-back"

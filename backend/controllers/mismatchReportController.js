@@ -76,6 +76,13 @@ const applyMismatchReport = async (req, res) => {
         message: `Report is already ${report.status}`,
       });
     }
+    if (report.kind === "usn_sale") {
+      return res.status(400).json({
+        success: false,
+        message:
+          "USN sale mismatches stay pending for approval and are not applied as listing fixes",
+      });
+    }
     if (!report.productId) {
       return res.status(400).json({
         success: false,
@@ -103,8 +110,99 @@ const applyMismatchReport = async (req, res) => {
   }
 };
 
+const escapeRegex = (value) =>
+  String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Queue staff USN sale attempts that could not be marked sold.
+ * Reuses MismatchReport (kind: usn_sale, status: pending). Dedupes open rows
+ * for the same SKU + USN so a retry does not stack the queue.
+ */
+const enqueueUsnSaleMismatches = async ({ items, staff, note, soldAt }) => {
+  const list = Array.isArray(items) ? items : [];
+  if (!list.length) return [];
+
+  const reporterId = staff?.id || staff?._id;
+  if (!reporterId) {
+    const err = new Error("Staff user is required to queue a mismatch");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const noteText = String(note || "").trim().slice(0, 2000);
+  const when =
+    soldAt instanceof Date && !Number.isNaN(soldAt.getTime()) ? soldAt : null;
+  const queued = [];
+
+  for (const item of list) {
+    const sku = String(item?.sku || "").trim();
+    const usn = String(item?.usn || "").trim();
+    if (!usn) continue;
+    const reason = String(item?.reason || "USN not available").trim();
+
+    const existing = await MismatchReport.findOne({
+      kind: "usn_sale",
+      status: "pending",
+      sku: new RegExp(`^${escapeRegex(sku)}$`, "i"),
+      usn: new RegExp(`^${escapeRegex(usn)}$`, "i"),
+    })
+      .select("_id")
+      .lean();
+
+    if (existing) {
+      queued.push({
+        sku,
+        usn,
+        reason,
+        status: "pending",
+        reportId: existing._id,
+        alreadyQueued: true,
+        productId: item.productId || null,
+      });
+      continue;
+    }
+
+    const payload = {
+      kind: "usn_sale",
+      sku,
+      brand: item.brand || "",
+      title: item.title || "",
+      usn,
+      reason,
+      note: noteText,
+      requestedSoldAt: when,
+      reporterId,
+      reporterName: staff?.name || "",
+      reporterEmail: staff?.email || "",
+      status: "pending",
+      proposal: {
+        kind: "usn_sale",
+        sku,
+        usn,
+        reason,
+        soldAt: when,
+      },
+    };
+    if (item.productId) payload.productId = item.productId;
+
+    const created = await MismatchReport.create(payload);
+    queued.push({
+      sku,
+      usn,
+      reason,
+      status: "pending",
+      reportId: created._id,
+      alreadyQueued: false,
+      productId: item.productId || null,
+    });
+  }
+
+  return queued;
+};
+
 module.exports = {
   listMismatchReports,
   getMismatchReport,
   applyMismatchReport,
+  enqueueUsnSaleMismatches,
 };

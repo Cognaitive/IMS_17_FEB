@@ -5,14 +5,32 @@ const mismatchReportSchema = new mongoose.Schema(
     productId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Product",
-      required: true,
+      required: function productRequired() {
+        return this.kind !== "usn_sale";
+      },
       index: true,
     },
     sku: { type: String, trim: true, default: "", index: true },
     brand: { type: String, trim: true, default: "", index: true },
     title: { type: String, trim: true, default: "" },
-    competitorUrl: { type: String, trim: true, required: true },
+    competitorUrl: {
+      type: String,
+      trim: true,
+      required: function competitorUrlRequired() {
+        return this.kind !== "usn_sale";
+      },
+    },
     note: { type: String, trim: true, default: "" },
+    // listing = competitor PDP report. usn_sale = staff sale the USN could not take.
+    kind: {
+      type: String,
+      enum: ["listing", "usn_sale"],
+      default: "listing",
+      index: true,
+    },
+    usn: { type: String, trim: true, default: "" },
+    reason: { type: String, trim: true, default: "" },
+    requestedSoldAt: { type: Date, default: null },
     reporterId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -44,5 +62,6 @@ const mismatchReportSchema = new mongoose.Schema(
 
 mismatchReportSchema.index({ status: 1, createdAt: -1 });
 mismatchReportSchema.index({ createdAt: -1 });
+mismatchReportSchema.index({ kind: 1, status: 1, sku: 1, usn: 1 });
 
 module.exports = mongoose.model("MismatchReport", mismatchReportSchema);

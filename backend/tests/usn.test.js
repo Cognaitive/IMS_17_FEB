@@ -5,6 +5,7 @@ const {
   isUsnBrand,
   normalizeUsnList,
   sanitizeProductUsns,
+  inventoryAfterUsnSales,
 } = require("../utils/usn");
 
 describe("usn helpers", () => {
@@ -35,5 +36,15 @@ describe("usn helpers", () => {
     const payload = { inventory: 2 };
     const gate = sanitizeProductUsns(payload, "Longines");
     assert.equal(gate.ok, true);
+  });
+
+  it("decrements inventory by each sold USN and floors at 0", () => {
+    assert.equal(inventoryAfterUsnSales(5, 1), 4);
+    assert.equal(inventoryAfterUsnSales(5, 2), 3);
+    assert.equal(inventoryAfterUsnSales(1, 3), 0);
+    assert.equal(inventoryAfterUsnSales(0, 1), 0);
+    assert.equal(inventoryAfterUsnSales(undefined, 2), 0);
+    assert.equal(inventoryAfterUsnSales(4, 0), 4);
+    assert.equal(inventoryAfterUsnSales("3", 1), 2);
   });
 });

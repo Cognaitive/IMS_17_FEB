@@ -77,10 +77,24 @@ function sanitizeProductUsns(payload, brand) {
   return { ok: true };
 }
 
+/**
+ * Inventory after marking `soldCount` USNs sold.
+ * Subtracts one per newly sold USN and never goes below 0.
+ * Non-numeric inventory is treated as 0.
+ */
+function inventoryAfterUsnSales(current, soldCount) {
+  const n = Math.max(0, Math.floor(Number(soldCount) || 0));
+  const cur = Number(current);
+  const safe = Number.isFinite(cur) ? cur : 0;
+  if (n === 0) return safe;
+  return Math.max(0, safe - n);
+}
+
 module.exports = {
   USN_MANDATORY,
   USN_BRANDS,
   isUsnBrand,
   normalizeUsnList,
   sanitizeProductUsns,
+  inventoryAfterUsnSales,
 };

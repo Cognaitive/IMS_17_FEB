@@ -225,6 +225,20 @@
   white-space: nowrap;
 }
 
+.mark-usn-note {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 0.5rem 0.7rem;
+  font-size: 0.85rem;
+  font-family: inherit;
+  color: #0f172a;
+  resize: vertical;
+  min-height: 2.6rem;
+  margin-bottom: 0.85rem;
+}
+
 .mark-usn-result {
   margin: 0.85rem 0 0;
   padding: 0.65rem 0.75rem;
@@ -233,4 +247,19 @@
   border-radius: 8px;
   font-size: 0.85rem;
   color: #065f46;
+}
+
+.mark-usn-result p {
+  margin: 0;
+}
+
+.mark-usn-result.warn {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.mark-usn-queued {
+  margin: 0.45rem 0 0;
+  padding-left: 1.1rem;
 }

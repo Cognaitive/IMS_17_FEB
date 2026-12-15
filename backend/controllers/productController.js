@@ -29,6 +29,7 @@ const {
   markManualUsnsSold,
   lookupAcquiredAtMap,
 } = require("../services/usnService");
+const { enqueueUsnSaleMismatches } = require("./mismatchReportController");
 
 /** Escape a string for use inside a RegExp. */
 const escapeRegex = (value) =>
@@ -1549,6 +1550,33 @@ const canMarkUsnSold = (user, brand) => {
   return null;
 };
 
+const saleOutcomeMessage = ({
+  soldNew = [],
+  alreadySold = [],
+  queued = [],
+  inventory,
+}) => {
+  const soldCount = soldNew.length;
+  const parts = [];
+  if (soldCount) {
+    const invBit =
+      inventory != null && Number.isFinite(Number(inventory))
+        ? ` · inventory ${Number(inventory)}`
+        : "";
+    parts.push(`Marked ${soldCount} sold${invBit}`);
+  }
+  if (alreadySold.length) {
+    parts.push(`${alreadySold.length} already recorded`);
+  }
+  if (queued.length) {
+    if (!soldCount && !alreadySold.length) {
+      return "Not sold; queued for approval";
+    }
+    parts.push(`${queued.length} not sold; queued for approval`);
+  }
+  return parts.join(" · ");
+};
+
 // @desc    Mark USNs sold for a product (walk-in / IMS, no order)
 // @route   POST /api/products/:id/usn-sales
 // @access  Private (IMS)
@@ -1584,8 +1612,30 @@ const markProductUsnsSold = async (req, res) => {
       return res.status(400).json({ message: result.message });
     }
 
+    const queued = await enqueueUsnSaleMismatches({
+      items: (result.unavailable || []).map((row) => ({
+        sku: product.sku || "",
+        usn: row.usn,
+        reason: row.reason,
+        productId: product._id,
+        brand: product.brand || "",
+        title: product.title || "",
+      })),
+      staff: req.user,
+      note: req.body?.note,
+      soldAt,
+    });
+
+    const message = saleOutcomeMessage({
+      soldNew: result.soldNew,
+      alreadySold: result.alreadySold,
+      queued,
+      inventory: result.inventory,
+    });
+
     res.json({
       success: true,
+      message,
       data: {
         productId: product._id,
         sku: product.sku,
@@ -1594,6 +1644,9 @@ const markProductUsnsSold = async (req, res) => {
         soldNew: result.soldNew,
         alreadySold: result.alreadySold,
         availableUsns: result.availableUsns,
+        inventory: result.inventory,
+        inventoryDecremented: result.inventoryDecremented,
+        queued,
         soldAt: result.soldAt,
       },
     });
@@ -1697,16 +1750,22 @@ const markUsnsSoldBySku = async (req, res) => {
 
     const results = [];
     const failures = [...parseErrors];
+    const queueItems = [];
+
+    const queueSerials = (serials, fields) => {
+      for (const usn of normalizeUsnList(serials)) {
+        queueItems.push({ usn, ...fields });
+      }
+    };
 
     for (const group of bySku.values()) {
       const product = await Product.findOne({
         sku: new RegExp(`^${escapeRegex(group.sku)}$`, "i"),
       });
       if (!product) {
-        failures.push({
+        queueSerials(group.usns, {
           sku: group.sku,
-          usns: group.usns,
-          message: `No product for SKU ${group.sku}`,
+          reason: "Unknown SKU",
         });
         continue;
       }
@@ -1716,10 +1775,12 @@ const markUsnsSoldBySku = async (req, res) => {
         continue;
       }
       if (!isUsnBrand(product.brand)) {
-        failures.push({
+        queueSerials(group.usns, {
           sku: product.sku,
-          usns: group.usns,
-          message: "Not a USN brand (Longines / Rado / Tissot)",
+          reason: "Not a USN-tracked brand",
+          productId: product._id,
+          brand: product.brand || "",
+          title: product.title || "",
         });
         continue;
       }
@@ -1732,30 +1793,60 @@ const markUsnsSoldBySku = async (req, res) => {
         source: "ims_sale",
       });
       if (!result.ok) {
-        failures.push({
+        queueSerials(group.usns, {
           sku: product.sku,
-          usns: group.usns,
-          message: result.message,
+          reason: result.message || "USN not available",
+          productId: product._id,
+          brand: product.brand || "",
+          title: product.title || "",
         });
         continue;
       }
-      results.push({
-        productId: product._id,
-        sku: product.sku,
-        brand: product.brand,
-        soldUsns: result.soldUsns,
-        soldNew: result.soldNew,
-        alreadySold: result.alreadySold,
-        availableUsns: result.availableUsns,
-        soldAt: result.soldAt,
-      });
+      for (const row of result.unavailable || []) {
+        queueItems.push({
+          sku: product.sku || "",
+          usn: row.usn,
+          reason: row.reason,
+          productId: product._id,
+          brand: product.brand || "",
+          title: product.title || "",
+        });
+      }
+      if ((result.soldNew || []).length || (result.alreadySold || []).length) {
+        results.push({
+          productId: product._id,
+          sku: product.sku,
+          brand: product.brand,
+          soldUsns: result.soldUsns,
+          soldNew: result.soldNew,
+          alreadySold: result.alreadySold,
+          availableUsns: result.availableUsns,
+          inventory: result.inventory,
+          inventoryDecremented: result.inventoryDecremented,
+          soldAt: result.soldAt,
+        });
+      }
     }
 
-    const status =
-      results.length === 0 ? 400 : failures.length > 0 ? 207 : 200;
+    const queued = await enqueueUsnSaleMismatches({
+      items: queueItems,
+      staff: req.user,
+      note: req.body?.note,
+      soldAt,
+    });
+
+    const message = saleOutcomeMessage({
+      soldNew: results.flatMap((row) => row.soldNew || []),
+      alreadySold: results.flatMap((row) => row.alreadySold || []),
+      queued,
+    });
+
+    const worked = results.length > 0 || queued.length > 0;
+    const status = !worked ? 400 : failures.length > 0 ? 207 : 200;
     res.status(status).json({
-      success: results.length > 0,
-      data: { results, failures, soldAt },
+      success: worked,
+      message: message || (worked ? "" : "Nothing marked sold"),
+      data: { results, failures, queued, soldAt },
     });
   } catch (error) {
     res.status(500).json({ message: error.message });
