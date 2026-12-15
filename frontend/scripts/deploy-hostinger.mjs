@@ -77,15 +77,21 @@ async function main() {
   }
 
   // Hard stop: never upload a bundle that still has react-window itemSize:50
-  // (thumbnail bleed). Prefer npm run deploy:hostinger so prebuild/postbuild run too.
+  // (thumbnail bleed) or oversized header nav buttons. Prefer npm run deploy:hostinger
+  // so prebuild/postbuild run too.
   const { spawnSync } = await import("child_process");
-  const guard = spawnSync(
-    process.execPath,
-    [path.join(__dirname, "check-inventory-row-height.mjs"), "--strict-dist"],
-    { cwd: rootDir, stdio: "inherit" }
-  );
-  if (guard.status !== 0) {
-    process.exit(guard.status || 1);
+  for (const script of [
+    "check-inventory-row-height.mjs",
+    "check-header-nav-buttons.mjs",
+  ]) {
+    const guard = spawnSync(
+      process.execPath,
+      [path.join(__dirname, script), "--strict-dist"],
+      { cwd: rootDir, stdio: "inherit" }
+    );
+    if (guard.status !== 0) {
+      process.exit(guard.status || 1);
+    }
   }
 
   const sitemapPath = path.join(distDir, "sitemap.xml");

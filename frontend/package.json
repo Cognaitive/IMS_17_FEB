@@ -4,10 +4,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "prebuild": "node scripts/check-inventory-row-height.mjs",
+    "prebuild": "node scripts/check-inventory-row-height.mjs && node scripts/check-header-nav-buttons.mjs",
     "build": "vite build",
-    "postbuild": "node scripts/check-inventory-row-height.mjs --strict-dist",
+    "postbuild": "node scripts/check-inventory-row-height.mjs --strict-dist && node scripts/check-header-nav-buttons.mjs --strict-dist",
     "check:row-height": "node scripts/check-inventory-row-height.mjs --strict-dist",
+    "check:header-nav": "node scripts/check-header-nav-buttons.mjs --strict-dist",
     "preview": "vite preview",
     "deploy:hostinger": "npm run build && node scripts/deploy-hostinger.mjs"
   },
