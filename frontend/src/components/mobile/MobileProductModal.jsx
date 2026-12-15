@@ -25,6 +25,7 @@ import {
 import { useMemo } from 'react'
 import { saveWithInventoryGuard } from '../../utils/saveWithInventoryGuard'
 import { saveWithBrandSkuGuard } from '../../utils/saveWithBrandSkuGuard'
+import { getProductUsnAcquisitions } from '../../services/productService'
 import './MobileProductModal.css'
 
 const MobileProductModal = ({
@@ -75,6 +76,7 @@ const MobileProductModal = ({
     seoImage: '',
   })
   const [error, setError] = useState('')
+  const [acquisitionByUsn, setAcquisitionByUsn] = useState(null)
   const [activeSection, setActiveSection] = useState('basic')
   const [samePriceChecked, setSamePriceChecked] = useState(false)
   const [isDirty, setIsDirty] = useState(false)
@@ -176,6 +178,34 @@ const MobileProductModal = ({
   const { data: fullProductData } = useProduct(product?._id)
   const fullProduct = fullProductData?.data
   const displayProduct = fullProduct || product
+
+  useEffect(() => {
+    const id = displayProduct?._id
+    const brand = displayProduct?.brand || formData.brand
+    if (!id || !isUsnBrand(brand)) {
+      setAcquisitionByUsn(null)
+      return
+    }
+    let cancelled = false
+    getProductUsnAcquisitions(id, { availableOnly: true })
+      .then((res) => {
+        if (cancelled) return
+        const rows = res?.data || res || []
+        const map = {}
+        for (const row of Array.isArray(rows) ? rows : []) {
+          if (!row?.usn) continue
+          map[String(row.usn).toLowerCase()] = row
+          map[row.usn] = row
+        }
+        setAcquisitionByUsn(map)
+      })
+      .catch(() => {
+        if (!cancelled) setAcquisitionByUsn(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [displayProduct?._id, displayProduct?.brand, formData.brand])
 
   useEffect(() => {
     const productId = displayProduct?._id != null ? String(displayProduct._id) : null
@@ -643,6 +673,7 @@ const MobileProductModal = ({
                       usns={formData.availableUsns}
                       disabled={isBasicInfoReadOnly || mode === 'view'}
                       classPrefix="mobile-form"
+                      acquisitionByUsn={acquisitionByUsn}
                       onChange={(next) => {
                         setIsDirty(true)
                         setFormData((prev) => ({ ...prev, availableUsns: next }))

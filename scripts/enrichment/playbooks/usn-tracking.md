@@ -10,9 +10,20 @@ Optional unique serial numbers per physical piece.
 
 ## Data
 
-- `Product.availableUsns` — unsold USNs still in stock
+- `Product.availableUsns` — unsold USNs still in stock (**strings only**; UI stays simple)
+- `UsnAcquisition` collection — `{ product, usn, acquiredAt, source, invoiceNo }`  
+  - Survives sold → rebuy (history not wiped when a USN leaves `availableUsns`)  
+  - `source`: `stock_excel` | `purchase_invoice` | `manual` | …  
+  - Unique on `product + usn + source` (idempotent imports)
 - `Order.items[].soldUsns` — USNs attached at fulfillment
-- `UsnSale` collection — queryable sold history (product, usn, order, staff, timestamp; voided on cancel)
+- `UsnSale` collection — sold history (`soldAt`, optional `acquiredAt` copied at sale time; voided on cancel)
+
+### Date conventions (stock / invoice backfill)
+
+- Excel stock sheets → `acquiredAt` **2026-11-30** (`stock_excel`)
+- Purchase invoice PDFs → bill date on the invoice (`purchase_invoice`; wins over excel for the same USN)
+
+Backfill: `node scripts/enrichment/backfill-usn-acquired-dates.js`
 
 ## UI
 
@@ -23,3 +34,7 @@ Optional unique serial numbers per physical piece.
 
 - Do not invent Busy inventory sync for USNs; Busy sales import stays analytics-only
 - Inventory count is not hard-locked to `availableUsns.length` while optional
+
+## Purchase invoices (dev intake)
+
+Gmail purchase-invoice parsing lives under `dev/gmail-purchase-invoices/` (Cursor MCP: `gmail-purchase-invoices-dev`). It can propose `availableUsnsToAdd` + stock qty from invoice text, but **must not** auto-apply to Mongo until promoted from dry-run. See that folder’s README.

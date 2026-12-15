@@ -12,6 +12,7 @@ const {
   bulkPatchProducts,
   bulkDeleteProducts,
   getProductUsnSales,
+  getProductUsnAcquisitions,
   markProductUsnsSold,
   markUsnsSoldBySku,
 } = require("../controllers/productController");
@@ -47,6 +48,7 @@ router.post("/bulk/delete", bulkDeleteProducts);
 router.post("/usn-sales/mark", markUsnsSoldBySku);
 router.get("/", getProducts);
 router.get("/:id/usn-sales", getProductUsnSales);
+router.get("/:id/usn-acquisitions", getProductUsnAcquisitions);
 router.post("/:id/usn-sales", markProductUsnsSold);
 router.get("/:id", getProduct);
 router.post("/", createProduct);

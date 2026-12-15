@@ -23,8 +23,11 @@ const usnSaleSchema = new mongoose.Schema(
       index: true,
     },
     orderNumber: { type: String, trim: true, default: "" },
-    // store_order | ims_sale | other
+    // store_order | ims_sale | stock_sheet_reconcile | other
     source: { type: String, trim: true, default: "store_order" },
+
+    // Copied from UsnAcquisition at sale time (survives after USN leaves availableUsns)
+    acquiredAt: { type: Date, default: null, index: true },
 
     soldAt: { type: Date, default: Date.now, index: true },
     soldBy: {

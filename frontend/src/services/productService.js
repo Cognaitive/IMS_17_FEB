@@ -46,6 +46,33 @@ export const getBrands = async () => {
   return response.data
 }
 
+/** Sold USN history for a product (Longines / Rado / Tissot). */
+export const getProductUsnSales = async (id, params = {}) => {
+  const response = await api.get(`/products/${id}/usn-sales`, { params })
+  return response.data
+}
+
+/** Acquisition dates for USNs on a product. */
+export const getProductUsnAcquisitions = async (id, params = {}) => {
+  const response = await api.get(`/products/${id}/usn-acquisitions`, { params })
+  return response.data
+}
+
+/** Mark USNs sold on a product (walk-in / IMS). */
+export const markProductUsnsSold = async (id, { usns, soldAt } = {}) => {
+  const response = await api.post(`/products/${id}/usn-sales`, { usns, soldAt })
+  return response.data
+}
+
+/**
+ * Mark sold by SKU: { sku, usn } | { items: [{sku,usn}] } | { bulkText }.
+ * Optional soldAt (ISO). Default = now / sold today.
+ */
+export const markUsnsSoldBySku = async (payload) => {
+  const response = await api.post('/products/usn-sales/mark', payload)
+  return response.data
+}
+
 /** Listing authorship audit — who entered / who last updated. */
 export const getListingAudit = async (params = {}) => {
   const response = await api.get('/products/listing-audit', { params })

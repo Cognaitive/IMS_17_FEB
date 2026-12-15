@@ -25,6 +25,7 @@ import {
 import { useMemo } from 'react'
 import { saveWithInventoryGuard } from '../utils/saveWithInventoryGuard'
 import { saveWithBrandSkuGuard } from '../utils/saveWithBrandSkuGuard'
+import { getProductUsnAcquisitions } from '../services/productService'
 import './ProductModal.css'
 
 const ProductModal = ({
@@ -84,6 +85,7 @@ const ProductModal = ({
     seoImage: '',
   })
   const [error, setError] = useState('')
+  const [acquisitionByUsn, setAcquisitionByUsn] = useState(null)
   const [samePriceChecked, setSamePriceChecked] = useState(false)
   const [isDirty, setIsDirty] = useState(false)
   const [showCustomDial, setShowCustomDial] = useState(false)
@@ -187,6 +189,34 @@ const ProductModal = ({
   const { data: fullProductData } = useProduct(product?._id)
   const fullProduct = fullProductData?.data
   const displayProduct = fullProduct || product
+
+  useEffect(() => {
+    const id = displayProduct?._id
+    const brand = displayProduct?.brand || formData.brand
+    if (!id || !isUsnBrand(brand)) {
+      setAcquisitionByUsn(null)
+      return
+    }
+    let cancelled = false
+    getProductUsnAcquisitions(id, { availableOnly: true })
+      .then((res) => {
+        if (cancelled) return
+        const rows = res?.data || res || []
+        const map = {}
+        for (const row of Array.isArray(rows) ? rows : []) {
+          if (!row?.usn) continue
+          map[String(row.usn).toLowerCase()] = row
+          map[row.usn] = row
+        }
+        setAcquisitionByUsn(map)
+      })
+      .catch(() => {
+        if (!cancelled) setAcquisitionByUsn(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [displayProduct?._id, displayProduct?.brand, formData.brand])
 
   // Sync form from server once per product (so reordered images are not overwritten by refetch).
   // Compare by string ID so list item (string) vs fullProduct (ObjectId) still count as same product.
@@ -629,6 +659,7 @@ const ProductModal = ({
                   <UsnListEditor
                     usns={formData.availableUsns}
                     disabled={isBasicInfoReadOnly || isViewMode}
+                    acquisitionByUsn={acquisitionByUsn}
                     onChange={(next) => {
                       setIsDirty(true)
                       setFormData((prev) => ({ ...prev, availableUsns: next }))

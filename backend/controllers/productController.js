@@ -24,7 +24,11 @@ const {
   updatedAuthorshipFields,
 } = require("../utils/listingAuthorship");
 const UsnSale = require("../models/UsnSale");
-const { markManualUsnsSold } = require("../services/usnService");
+const UsnAcquisition = require("../models/UsnAcquisition");
+const {
+  markManualUsnsSold,
+  lookupAcquiredAtMap,
+} = require("../services/usnService");
 
 /** Escape a string for use inside a RegExp. */
 const escapeRegex = (value) =>
@@ -1446,6 +1450,47 @@ const getProductUsnSales = async (req, res) => {
   }
 };
 
+// @desc    Acquisition dates for available (or all) USNs on a product
+// @route   GET /api/products/:id/usn-acquisitions
+// @access  Private (IMS)
+const getProductUsnAcquisitions = async (req, res) => {
+  try {
+    const product = await Product.findById(req.params.id)
+      .select("brand sku availableUsns")
+      .lean();
+    if (!product) {
+      return res.status(404).json({ message: "Product not found" });
+    }
+    if (!canAccessBrand(req.user, product.brand)) {
+      return res.status(403).json({ message: "You don't have access to this brand" });
+    }
+
+    const availableOnly =
+      req.query.availableOnly === "1" || req.query.availableOnly === "true";
+    const available = normalizeUsnList(product.availableUsns || []);
+
+    if (availableOnly) {
+      const map = await lookupAcquiredAtMap(product._id, available);
+      const data = available.map((usn) => {
+        const hit = map.get(usn.toLowerCase());
+        return {
+          usn,
+          acquiredAt: hit?.acquiredAt || null,
+          source: hit?.source || null,
+          invoiceNo: hit?.invoiceNo || "",
+        };
+      });
+      return res.json({ success: true, data });
+    }
+
+    const rows = await UsnAcquisition.find({ product: product._id })
+      .sort({ acquiredAt: -1 })
+      .lean();
+    res.json({ success: true, data: rows });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
 
 const parseSoldAt = (value) => {
   if (value === undefined || value === null || value === "") return new Date();
@@ -1689,6 +1734,7 @@ module.exports = {
   bulkPatchProducts,
   bulkDeleteProducts,
   getProductUsnSales,
+  getProductUsnAcquisitions,
   markProductUsnsSold,
   markUsnsSoldBySku,
   updateDashboardStatsInBackground,
