@@ -10,8 +10,8 @@
  *   node run-longines.js --csv input/longines-skus.csv --download-images --out output/longines-batch
  *
  * Compact IMS SKU L81154716 ↔ dotted L8.115.4.71.6. Sitemap resolves PDP paths.
- * Official miss → The Collective / Tata Cliq Luxury / TGT Luxe fallbacks
- * (source badges: thecollective | tatacliq | tgtluxe).
+ * Official miss → The Collective / Tata Cliq / Just In Time / TGT Luxe
+ * in parallel (source badges: thecollective | tatacliq | justintime | tgtluxe).
  *
  * Output (under ./output/<timestamp>/ or --out):
  *   products.json, import.csv, seo.json, not_found.json, merge-report.json, images/
@@ -45,11 +45,13 @@ Options:
   --url <url>            Force official PDP URL for the first / only SKU
   --collective-url <url> The Collective PDP (used after official miss)
   --tatacliq-url <url>   Tata Cliq Luxury PDP (used after Collective miss)
+  --jit-url <url>        Just In Time PDP (used in parallel retailer set)
   --tgtluxe-url <url>    TGT Luxe PDP (used after Tata Cliq miss)
   --collective-only      Skip official; scrape The Collective only
   --tatacliq-only        Skip official/Collective; scrape Tata Cliq only
+  --jit-only             Skip official; scrape Just In Time only
   --tgtluxe-only         Skip official/Collective/Tata; scrape TGT Luxe only
-  --skip-retailer-fallback  Do not try Collective/Tata/TGT after official miss
+  --skip-retailer-fallback  Do not try Collective/Tata/JIT/TGT after official miss
   --out <dir>            Output directory (default: output/<iso-timestamp>)
   --delay <ms>           Delay between live requests (default: 1200)
   --download-images      Stage images under output/.../images/<SKU>/
@@ -86,9 +88,11 @@ function parseArgs(argv) {
     stdoutOnly: false,
     collectiveUrl: null,
     tataCliqUrl: null,
+    justInTimeUrl: null,
     tgtLuxeUrl: null,
     collectiveOnly: false,
     tataCliqOnly: false,
+    justInTimeOnly: false,
     tgtLuxeOnly: false,
     skipRetailerFallback: false,
   };
@@ -108,12 +112,16 @@ function parseArgs(argv) {
       args.collectiveUrl = argv[++i];
     } else if (a === "--tatacliq-url" || a === "--tata-cliq-url") {
       args.tataCliqUrl = argv[++i];
+    } else if (a === "--jit-url" || a === "--justintime-url") {
+      args.justInTimeUrl = argv[++i];
     } else if (a === "--tgtluxe-url" || a === "--tgt-luxe-url") {
       args.tgtLuxeUrl = argv[++i];
     } else if (a === "--collective-only" || a === "--thecollective-only") {
       args.collectiveOnly = true;
     } else if (a === "--tatacliq-only" || a === "--tata-cliq-only") {
       args.tataCliqOnly = true;
+    } else if (a === "--jit-only" || a === "--justintime-only") {
+      args.justInTimeOnly = true;
     } else if (a === "--tgtluxe-only" || a === "--tgt-luxe-only") {
       args.tgtLuxeOnly = true;
     } else if (a === "--skip-retailer-fallback") {
@@ -233,6 +241,7 @@ async function downloadImages(product, imagesDir) {
   if (product.source === "tgtluxe") referer = "https://tgtluxe.com/";
   if (product.source === "thecollective") referer = "https://www.thecollective.in/";
   if (product.source === "tatacliq") referer = "https://luxury.tatacliq.com/";
+  if (product.source === "justintime") referer = "https://justintime.in/";
 
   for (let i = 0; i < product.images.length; i++) {
     const url = product.images[i];
@@ -320,12 +329,17 @@ async function main() {
         (jobs.length === 1 ? args.tataCliqUrl : null) ||
         job.tataCliqUrl ||
         null,
+      justInTimeUrl:
+        (jobs.length === 1 ? args.justInTimeUrl : null) ||
+        job.justInTimeUrl ||
+        null,
       tgtLuxeUrl:
         (jobs.length === 1 ? args.tgtLuxeUrl : null) ||
         job.tgtLuxeUrl ||
         null,
       collectiveOnly: args.collectiveOnly,
       tataCliqOnly: args.tataCliqOnly,
+      justInTimeOnly: args.justInTimeOnly,
       tgtLuxeOnly: args.tgtLuxeOnly,
       skipRetailerFallback: args.skipRetailerFallback,
     });
