@@ -5,9 +5,9 @@ import { toast } from 'react-hot-toast'
 import { useDebounce } from '../hooks/useDebounce'
 import { useIsMobile } from '../hooks/useMediaQuery'
 import { AuthContext } from '../context/AuthContext'
-import ViewAsPicker from '../components/ViewAsPicker'
+import ImsHeaderActions from '../components/ImsHeaderActions'
 import { getDisplayBrand } from '../utils/brandUtils'
-import { canEditProducts as canEditProductsFor, isStoreAdmin } from '../utils/roles'
+import { canEditProducts as canEditProductsFor } from '../utils/roles'
 import { isUsnBrand } from '../utils/usn'
 import {
   isEnrichableProduct,
@@ -73,7 +73,7 @@ import './Dashboard.css'
 import './MobileDashboard.css'
 
 const Dashboard = () => {
-  const { user, realUser, logout, canAccessMyStore, isViewAs } = useContext(AuthContext)
+  const { user, logout } = useContext(AuthContext)
   const navigate = useNavigate()
   const isMobile = useIsMobile()
   const queryClient = useQueryClient()
@@ -971,75 +971,13 @@ const Dashboard = () => {
               className="dashboard-logo"
             />
           </div>
-          <div className="header-actions">
-            {canEditProducts && (
-              <button
-                onClick={() => {
-                  setMarkUsnProduct(null)
-                  setShowMarkUsnSold(true)
-                }}
-                className="btn-activity-history"
-                title="Mark Longines / Rado / Tissot serial sold"
-              >
-                Mark USN sold
-              </button>
-            )}
-            <button
-              onClick={() => navigate('/new-listings')}
-              className="btn-activity-history"
-            >
-              New listings
-            </button>
-            <button
-              onClick={() => navigate('/enrichment-status')}
-              className="btn-activity-history"
-            >
-              Enrichment status
-            </button>
-            <button
-              onClick={() => navigate('/activity-history')}
-              className="btn-activity-history"
-            >
-              Activity History
-            </button>
-            <button
-              onClick={() => navigate('/listing-audit')}
-              className="btn-activity-history"
-            >
-              Listing Audit
-            </button>
-            {!isViewAs && isStoreAdmin(realUser) && (
-              <button
-                onClick={() => navigate('/mismatch-queue')}
-                className="btn-activity-history"
-              >
-                Mismatch queue
-              </button>
-            )}
-            {canAccessMyStore && (
-              <button
-                onClick={() => navigate('/my-store/orders')}
-                className="btn-my-store"
-                style={{ background: '#0a1638', color: 'white', border: 'none', padding: '0.4rem 1rem', borderRadius: '6px', cursor: 'pointer', marginRight: '8px', fontWeight: 'bold' }}
-              >
-                My Store
-              </button>
-            )}
-            {!isViewAs && String(realUser?.role || '').toLowerCase() === 'owner' && (
-              <button
-                onClick={() => navigate('/my-store/staffs')}
-                className="btn-staff-management"
-                style={{ background: '#4f46e5', color: 'white', border: 'none', padding: '0.4rem 1rem', borderRadius: '6px', cursor: 'pointer', marginRight: '8px', fontWeight: 'bold' }}
-              >
-                Staff Management
-              </button>
-            )}
-            <ViewAsPicker />
-            <span className="user-info">Welcome, {user?.name}</span>
-            <button onClick={logout} className="logout-button">
-              Logout
-            </button>
-          </div>
+          <ImsHeaderActions
+            showMarkUsnSold={!!canEditProducts}
+            onMarkUsnSold={() => {
+              setMarkUsnProduct(null)
+              setShowMarkUsnSold(true)
+            }}
+          />
         </div>
       </header>
 
