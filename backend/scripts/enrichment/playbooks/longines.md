@@ -6,9 +6,9 @@
 - IMS SKUs are **compact** (`L81154716`). Official refs are **dotted** (`L8.115.4.71.6`).
   - Layout: `L` + 1 + 3 + 1 + 2 + 1 → `L8.115.4.71.6`
   - URL slug ends with dashed form: `…-l8-115-4-71-6`
-- Resolve: `REF_URLS` → warm `en-in` / `en-us` / global `sitemap/products.xml` (dashed SKU) → slug probe `en-in/p/…-{dashed}` when sitemap stale.
-- Get details: Longines live path uses ~28s/fetch and ~40s overall (env `ENRICH_LONGINES_FETCH_MS` / `ENRICH_LONGINES_BUDGET_MS`); other brands stay on global 12s/35s. Official PDP fetch floors at 28s so REF hits are not AbortError’d.
-- Specs: `__NEXT_DATA__` fallback `ProductPageDocument` + `ProductPageAdditionalDocument` + `ProductAttributes` option labels. JSON-LD Product as fallback.
+- Resolve (official): Magento GraphQL `api.ecom.longines.com/graphql` (store `en_in`) by dotted SKU → HTML PDP via `REF_URLS` / sitemap / slug probe only on GraphQL miss.
+- Get details: GraphQL usually finishes in &lt;2s (avoids AbortError on ~500KB HTML PDP). HTML fallback still uses ~28s/fetch and ~40s overall (`ENRICH_LONGINES_FETCH_MS` / `ENRICH_LONGINES_BUDGET_MS`); other brands stay on global 12s/35s.
+- Specs: GraphQL product fields + `customAttributeMetadata` option labels (same Magento attrs as `__NEXT_DATA__`). HTML `__NEXT_DATA__` / JSON-LD remain as fallbacks.
 - Images: `api.ecom.longines.com/media/catalog/product/…` (hero + media_gallery). Skip placeholders. Retailer galleries strip certificate / authenticity slides.
 - Field normalization: shared `lib/normalize.js` (e.g. Opaline Ivory→Ivory; 3 bar→`30m (3 ATM)`; Quartz; Stainless Steel).
 - Price: INR on en-in — leave IMS price alone unless `--include-price`.

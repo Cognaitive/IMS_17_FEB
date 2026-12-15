@@ -7,18 +7,15 @@
  * PDP: https://www.longines.com/{locale}/p/{url_key}
  *   e.g. …/en-in/p/watch-longines-primaluna-l8-115-4-71-6
  *
- * Resolve order:
- *   1. options.officialUrl / CSV official_url
- *   2. REF_URLS (compact → en-in PDP; covers sitemap-stale SKUs)
- *   3. In-memory sitemap index (en-in → en-us → global products.xml) by dashed SKU
- *   4. Slug probe: en-in /p/…-{dashed} candidates (REF + watch-longines-{dashed})
- *   5. Fixtures under fixtures/longines-{compact}.html
- *   6. On official miss: The Collective → Tata Cliq Luxury → TGT Luxe
- *      (India retailers; Shopify search/products.json for TGT)
+ * Resolve order (official):
+ *   1. Fixture / htmlPath when preferFixture
+ *   2. Magento GraphQL on api.ecom.longines.com (fast; avoids AbortError on HTML PDP)
+ *   3. HTML PDP via REF_URLS → sitemap → slug probe (slow fallback)
+ *   4. On official miss: The Collective → Tata Cliq Luxury → TGT Luxe
  *
- * Specs + images from __NEXT_DATA__ fallback (ProductPageDocument +
- * ProductPageAdditionalDocument + ProductAttributes). JSON-LD as fallback.
- * Prefer longines.com / api.ecom.longines.com first. No Ethos. No auto-publish.
+ * Specs + images from GraphQL product + attributeMetadata (same fields as
+ * __NEXT_DATA__ ProductPageDocument / Additional / ProductAttributes).
+ * HTML __NEXT_DATA__ / JSON-LD remain as fallbacks. No Ethos. No auto-publish.
  * Retailer ok-path strips certificate / authenticity slides (same hygiene as
  * lib/retailerFallback.js).
  */
@@ -53,11 +50,55 @@ const {
 const BRAND = "Longines";
 const SITE_ORIGIN = "https://www.longines.com";
 const MEDIA_ORIGIN = "https://api.ecom.longines.com/media/catalog/product";
+const GRAPHQL_URL = "https://api.ecom.longines.com/graphql";
+const GRAPHQL_STORE = "en_in";
 const LOCALE = "en-in";
 const SOURCE_OFFICIAL = "longines";
 const SOURCE_COLLECTIVE = "thecollective";
 const SOURCE_TATA = "tatacliq";
 const SOURCE_TGT = "tgtluxe";
+
+/**
+ * Magento GraphQL — compact queries (whitespace-heavy named ops trip CF more often).
+ * Product + attributeMetadata stay as separate POSTs.
+ */
+const PRODUCT_BY_SKU_QUERY =
+  "query($sku:String!){products(filter:{sku:{eq:$sku}}){items{" +
+  "sku name url_key meta_description short_description{html} description{html} " +
+  "image{path url label} media_gallery{url label position disabled} " +
+  "base_price{value currency currency_symbol} preferred_category{name} " +
+  "general_warranty case_dimension case_thickness case_material case_shape " +
+  "case_water_resistance dial_color mvt_fct_type mvt_fct_calibre_name " +
+  "bracelet_material bracelet_color bracelet_buckle case_glass watch_collection product_sku" +
+  "}}}";
+
+/** Leaner product query if the full selection is soft-blocked. */
+const PRODUCT_BY_SKU_QUERY_LEAN =
+  "query($sku:String!){products(filter:{sku:{eq:$sku}}){items{" +
+  "sku name url_key meta_description short_description{html} description{html} " +
+  "image{path url} media_gallery{url position disabled} " +
+  "base_price{value currency} case_dimension case_material dial_color " +
+  "mvt_fct_type bracelet_material bracelet_color watch_collection product_sku" +
+  "}}}";
+
+const ATTR_METADATA_QUERY =
+  "query{attributeMetadata:customAttributeMetadata(attributes:[" +
+  '{attribute_code:"case_material",entity_type:"catalog_product"},' +
+  '{attribute_code:"case_shape",entity_type:"catalog_product"},' +
+  '{attribute_code:"case_water_resistance",entity_type:"catalog_product"},' +
+  '{attribute_code:"dial_color",entity_type:"catalog_product"},' +
+  '{attribute_code:"mvt_fct_type",entity_type:"catalog_product"},' +
+  '{attribute_code:"bracelet_material",entity_type:"catalog_product"},' +
+  '{attribute_code:"bracelet_color",entity_type:"catalog_product"},' +
+  '{attribute_code:"watch_collection",entity_type:"catalog_product"},' +
+  '{attribute_code:"case_glass",entity_type:"catalog_product"},' +
+  '{attribute_code:"bracelet_buckle",entity_type:"catalog_product"}' +
+  "]){items{attribute_code attribute_options{value label}}}}";
+
+/** @type {{ byCode: Record<string, Record<string, string>>, at: number }|null} */
+let attrMetadataCache = null;
+let attrMetadataPromise = null;
+const ATTR_METADATA_TTL_MS = 6 * 60 * 60 * 1000;
 
 /** Official PDP missing — allow India retailer fallbacks */
 const OFFICIAL_FAIL_CODES = new Set([
@@ -426,17 +467,11 @@ function extractImagesFromGallery(gallery, heroPath, skuCompact) {
   return urls.slice(0, 16);
 }
 
-function parseProductFromNext(html, skuInput, sourceUrl) {
+/**
+ * Shared Magento item → parsed product (GraphQL item or __NEXT_DATA__ main/add).
+ */
+function parseMagentoProductParts(main, add, byCode, skuInput, sourceUrl, meta = {}) {
   const sku = normalizeSku(skuInput);
-  const nd = extractNextData(html);
-  const fb = nd?.props?.pageProps?.fallback || {};
-  const mainDoc = fallbackEntry(fb, "ProductPageDocument");
-  const addDoc = fallbackEntry(fb, "ProductPageAdditionalDocument");
-  const attrDoc = fallbackEntry(fb, "ProductAttributes");
-  const main = mainDoc?.products?.items?.[0] || null;
-  const add = addDoc?.products?.items?.[0] || null;
-  const byCode = buildAttrOptionMaps(attrDoc?.attributeMetadata || attrDoc);
-
   if (!main && !add) return null;
 
   const officialSku =
@@ -450,19 +485,18 @@ function parseProductFromNext(html, skuInput, sourceUrl) {
 
   const shortHtml = main?.short_description?.html || "";
   const descHtml = main?.description?.html || "";
-  const collectionHtml = stripTags(
-    // Collection blurb sometimes only in SSR body; keep product paragraphs
-    ""
-  );
-  let description = [stripTags(shortHtml), stripTags(descHtml), collectionHtml]
+  let description = [stripTags(shortHtml), stripTags(descHtml)]
     .filter(Boolean)
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
   if (description.length < 40) {
     description =
-      stripTags(main?.meta_description || "") ||
-      match1(html, /property=["']og:description["']\s+content=["']([^"']+)/i) ||
+      stripTags(main?.meta_description || meta.metaDescription || "") ||
+      match1(
+        meta.html || "",
+        /property=["']og:description["']\s+content=["']([^"']+)/i
+      ) ||
       description;
   }
 
@@ -495,28 +529,31 @@ function parseProductFromNext(html, skuInput, sourceUrl) {
       add?.bracelet_color ?? main?.bracelet_color
     ) || "";
   const collectionLabel =
-    resolveAttr(byCode, "watch_collection", add?.watch_collection) ||
+    resolveAttr(byCode, "watch_collection", add?.watch_collection ?? main?.watch_collection) ||
     main?.preferred_category?.name ||
     "";
-  const glassLabel = resolveAttr(byCode, "case_glass", add?.case_glass) || "";
+  const glassLabel =
+    resolveAttr(byCode, "case_glass", add?.case_glass ?? main?.case_glass) || "";
   const buckleLabel =
-    resolveAttr(byCode, "bracelet_buckle", add?.bracelet_buckle) || "";
+    resolveAttr(
+      byCode,
+      "bracelet_buckle",
+      add?.bracelet_buckle ?? main?.bracelet_buckle
+    ) || "";
 
-  const caseSizeRaw =
-    add?.case_dimension || main?.case_dimension || "";
-  const warranty =
-    main?.general_warranty || add?.general_warranty || "";
+  const caseSizeRaw = add?.case_dimension || main?.case_dimension || "";
+  const warranty = main?.general_warranty || add?.general_warranty || "";
 
   const heroPath = main?.image?.path || "";
   const images = extractImagesFromGallery(
-    add?.media_gallery,
+    add?.media_gallery || main?.media_gallery,
     heroPath,
     sku.compact
-  )
+  );
 
   const genderRaw = extractGenderFromMeta(
-    main?.meta_description || "",
-    html
+    main?.meta_description || meta.metaDescription || "",
+    meta.html || ""
   );
 
   const priceAmount =
@@ -526,16 +563,17 @@ function parseProductFromNext(html, skuInput, sourceUrl) {
     (main?.base_price?.currency_symbol === "₹" ? "INR" : "") ||
     "INR";
 
+  const urlKey = main?.url_key || add?.url_key || "";
   const rawAttributes = {
     officialSku,
     caseMaterial: caseMaterialLabel,
     caseShape: caseShapeLabel,
     caseSize: caseSizeRaw,
-    caseThickness: add?.case_thickness || "",
+    caseThickness: add?.case_thickness || main?.case_thickness || "",
     waterResistance: waterLabel,
     dialColor: dialLabel,
     movement: movementLabel,
-    calibre: add?.mvt_fct_calibre_name || "",
+    calibre: add?.mvt_fct_calibre_name || main?.mvt_fct_calibre_name || "",
     strapMaterial: strapMaterialLabel,
     strapColor: strapColorLabel,
     buckle: buckleLabel,
@@ -564,15 +602,276 @@ function parseProductFromNext(html, skuInput, sourceUrl) {
     collectionLabel,
     glassLabel,
     buckleLabel,
-    calibre: add?.mvt_fct_calibre_name || "",
+    calibre: add?.mvt_fct_calibre_name || main?.mvt_fct_calibre_name || "",
     priceAmount,
     priceCurrency,
     rawAttributes,
-    urlKey: main?.url_key || "",
+    urlKey,
     sourceUrl:
       sourceUrl ||
-      `${SITE_ORIGIN}/${LOCALE}/p/${main?.url_key || ""}`,
+      (urlKey ? `${SITE_ORIGIN}/${LOCALE}/p/${urlKey}` : ""),
   };
+}
+
+function parseProductFromNext(html, skuInput, sourceUrl) {
+  const nd = extractNextData(html);
+  const fb = nd?.props?.pageProps?.fallback || {};
+  const mainDoc = fallbackEntry(fb, "ProductPageDocument");
+  const addDoc = fallbackEntry(fb, "ProductPageAdditionalDocument");
+  const attrDoc = fallbackEntry(fb, "ProductAttributes");
+  const main = mainDoc?.products?.items?.[0] || null;
+  const add = addDoc?.products?.items?.[0] || null;
+  const byCode = buildAttrOptionMaps(attrDoc?.attributeMetadata || attrDoc);
+  return parseMagentoProductParts(main, add, byCode, skuInput, sourceUrl, {
+    html,
+    metaDescription: main?.meta_description || "",
+  });
+}
+
+function parseProductFromGraphql(data, skuInput, sourceUrl) {
+  const item = data?.products?.items?.[0] || null;
+  if (!item) return null;
+  const byCode = buildAttrOptionMaps(data?.attributeMetadata || {});
+  return parseMagentoProductParts(item, item, byCode, skuInput, sourceUrl, {
+    metaDescription: item.meta_description || "",
+  });
+}
+
+async function fetchGraphqlJson(query, variables, options = {}) {
+  const timeoutMs = options.timeoutMs || 12000;
+  // Cloudflare intermittently returns HTML 404 / stalls on api.ecom.longines.com
+  const retries = options.retries != null ? options.retries : 2;
+  let lastError;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      // Short UA: full Chrome UA string is soft-blocked (HTML 404) by CF on this endpoint.
+      const res = await fetch(GRAPHQL_URL, {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "User-Agent": "Mozilla/5.0",
+          Origin: SITE_ORIGIN,
+          Referer: `${SITE_ORIGIN}/${LOCALE}/`,
+          Store: GRAPHQL_STORE,
+        },
+        body: JSON.stringify({ query, variables }),
+      });
+      const text = await res.text();
+      const looksHtml = /^\s*<!DOCTYPE/i.test(text) || /^\s*<html/i.test(text);
+      let json = null;
+      if (!looksHtml) {
+        try {
+          json = JSON.parse(text);
+        } catch {
+          json = null;
+        }
+      }
+      // Soft CF/HTML failures — retry rather than treating as product miss
+      if (looksHtml || (res.status >= 500 && !json) || (res.status === 404 && !json)) {
+        lastError = Object.assign(
+          new Error(`GraphQL soft-fail HTTP ${res.status}`),
+          { name: looksHtml ? "GraphQLHtmlError" : "GraphQLHttpError" }
+        );
+        if (attempt < retries) {
+          await sleep(500 * (attempt + 1));
+          continue;
+        }
+        return { ok: false, status: res.status, json: null, text, softFail: true };
+      }
+      return {
+        ok: res.ok && json && !json.errors,
+        status: res.status,
+        json,
+        text,
+      };
+    } catch (err) {
+      lastError = err;
+      if (attempt < retries) await sleep(500 * (attempt + 1));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError;
+}
+
+async function loadGraphqlAttrMaps(options = {}) {
+  const now = Date.now();
+  if (
+    attrMetadataCache &&
+    now - attrMetadataCache.at < ATTR_METADATA_TTL_MS &&
+    !options.forceReload
+  ) {
+    return attrMetadataCache.byCode;
+  }
+  if (attrMetadataPromise && !options.forceReload) return attrMetadataPromise;
+
+  attrMetadataPromise = (async () => {
+    const timeoutMs = options.timeoutMs || 12000;
+    const res = await fetchGraphqlJson(ATTR_METADATA_QUERY, {}, {
+      timeoutMs,
+      retries: options.retries != null ? options.retries : 1,
+    });
+    if (!res.ok || !res.json?.data?.attributeMetadata) {
+      throw Object.assign(
+        new Error(
+          `fetch_failed: attributeMetadata HTTP ${res.status || "?"} for ${GRAPHQL_URL}`
+        ),
+        { code: "fetch_failed", sourceUrl: GRAPHQL_URL }
+      );
+    }
+    const byCode = buildAttrOptionMaps(res.json.data.attributeMetadata);
+    attrMetadataCache = { byCode, at: Date.now() };
+    return byCode;
+  })();
+
+  try {
+    return await attrMetadataPromise;
+  } finally {
+    attrMetadataPromise = null;
+  }
+}
+
+async function enrichSkuFromGraphql(sku, options = {}) {
+  const normalized = normalizeSku(sku);
+  const dotted = normalized.dotted;
+  if (!/^L\d\.\d{3}\.\d\.\d{2}\.\d$/i.test(dotted)) {
+    return null;
+  }
+
+  // Dedicated short budget — do not inherit the 28s HTML PDP floor.
+  // Always allow CF soft-fail retries even when live path sets retries:0.
+  const gqlTimeout = options.graphqlTimeoutMs || 10000;
+  const retries = Math.max(options.graphqlRetries != null ? options.graphqlRetries : 3, 3);
+
+  async function productQuery(query) {
+    try {
+      const res = await fetchGraphqlJson(query, { sku: dotted }, {
+        timeoutMs: gqlTimeout,
+        retries,
+      });
+      if (res.softFail) {
+        throw Object.assign(
+          new Error(
+            `fetch_failed: GraphQL soft-fail HTTP ${res.status} for ${GRAPHQL_URL}`
+          ),
+          { code: "fetch_failed", sourceUrl: GRAPHQL_URL }
+        );
+      }
+      return res;
+    } catch (err) {
+      if (err && err.code === "fetch_failed") throw err;
+      const aborted =
+        err?.name === "AbortError" || /aborted/i.test(String(err?.message || ""));
+      throw Object.assign(
+        new Error(
+          aborted
+            ? `fetch_failed: This operation was aborted for ${GRAPHQL_URL}`
+            : `fetch_failed: ${err.message} for ${GRAPHQL_URL}`
+        ),
+        { code: "fetch_failed", sourceUrl: GRAPHQL_URL, aborted: Boolean(aborted) }
+      );
+    }
+  }
+
+  let res;
+  try {
+    res = await productQuery(PRODUCT_BY_SKU_QUERY);
+  } catch (fullErr) {
+    console.warn(`  Longines GraphQL full query miss (${fullErr.message}); lean…`);
+    res = await productQuery(PRODUCT_BY_SKU_QUERY_LEAN);
+  }
+
+  if (!res.ok || !res.json?.data) {
+    const msg =
+      res.json?.errors?.[0]?.message ||
+      `GraphQL HTTP ${res.status || "?"} for ${dotted}`;
+    // Empty items is a real miss; GraphQL errors / bad payloads are too
+    const empty =
+      Array.isArray(res.json?.data?.products?.items) &&
+      res.json.data.products.items.length === 0;
+    return {
+      status: empty ? "not_found" : "fetch_failed",
+      sku: normalized.typoFrom || normalized.compact,
+      brand: BRAND,
+      source: SOURCE_OFFICIAL,
+      reason: msg,
+      sourceUrl: GRAPHQL_URL,
+      scrapedAt: new Date().toISOString(),
+    };
+  }
+
+  const item = res.json.data?.products?.items?.[0] || null;
+  if (!item) {
+    return {
+      status: "not_found",
+      sku: normalized.typoFrom || normalized.compact,
+      brand: BRAND,
+      source: SOURCE_OFFICIAL,
+      reason: `not_found: no Longines GraphQL product for ${dotted}`,
+      sourceUrl: GRAPHQL_URL,
+      scrapedAt: new Date().toISOString(),
+    };
+  }
+
+  let byCode = {};
+  try {
+    byCode = await loadGraphqlAttrMaps({
+      timeoutMs: gqlTimeout,
+      retries: 1,
+    });
+  } catch (err) {
+    console.warn(
+      `  Longines attributeMetadata miss (${err.message}); using raw ids`
+    );
+  }
+
+  const parsed = parseMagentoProductParts(
+    item,
+    item,
+    byCode,
+    normalized.compact,
+    null,
+    { metaDescription: item.meta_description || "" }
+  );
+
+  if (!parsed || !parsed.title) {
+    return {
+      status: "not_found",
+      sku: normalized.typoFrom || normalized.compact,
+      brand: BRAND,
+      source: SOURCE_OFFICIAL,
+      reason: `not_found: no Longines GraphQL product for ${dotted}`,
+      sourceUrl: GRAPHQL_URL,
+      scrapedAt: new Date().toISOString(),
+    };
+  }
+
+  const sourceUrl =
+    parsed.sourceUrl ||
+    refUrlForSku(normalized.compact) ||
+    (parsed.urlKey
+      ? `${SITE_ORIGIN}/${LOCALE}/p/${parsed.urlKey}`
+      : GRAPHQL_URL);
+
+  const mapped = mapParsed(parsed, normalized.compact, sourceUrl);
+  if (normalized.typoFrom) {
+    mapped.sku = normalized.typoFrom;
+    mapped.officialSku = mapped.officialSku || normalized.compact;
+  }
+  mapped.fetchMode = "graphql";
+  mapped.source = SOURCE_OFFICIAL;
+  mapped.extras = {
+    ...(mapped.extras || {}),
+    dottedSku: parsed.dottedSku || normalized.dotted,
+    urlKey: parsed.urlKey || "",
+    graphql: true,
+  };
+  applyTypoMeta(mapped, normalized);
+  return mapped;
 }
 
 function parseProductFromJsonLd(html, skuInput, sourceUrl) {
@@ -1153,8 +1452,44 @@ async function enrichSkuFromTgtLuxe(sku, options = {}) {
 
 async function enrichSkuOfficial(sku, options = {}) {
   const normalized = normalizeSku(sku);
+  const scrapeSku = normalized.compact;
+
+  // Fixtures / explicit HTML path stay HTML-first (offline / repro).
+  const forceHtml =
+    options.htmlPath ||
+    options.preferFixture ||
+    options.skipGraphql === true;
+
+  if (!forceHtml) {
+    try {
+      const gql = await enrichSkuFromGraphql(sku, options);
+      if (gql && gql.status === "ok") {
+        if (options.delayMs) await sleep(options.delayMs);
+        return gql;
+      }
+      // Soft miss → fall through to HTML PDP / retailers
+      if (gql && gql.status === "not_found" && options.graphqlOnly) {
+        return gql;
+      }
+    } catch (err) {
+      if (options.graphqlOnly) {
+        return {
+          status: err.code || "error",
+          sku: normalized.typoFrom || normalized.compact,
+          brand: BRAND,
+          source: SOURCE_OFFICIAL,
+          reason: err.message,
+          sourceUrl: err.sourceUrl || GRAPHQL_URL,
+          scrapedAt: new Date().toISOString(),
+        };
+      }
+      console.warn(
+        `  Longines GraphQL miss (${err.message}); trying HTML PDP…`
+      );
+    }
+  }
+
   try {
-    const scrapeSku = normalized.compact;
     const { html, sourceUrl, fromFixture } = await fetchProductHtml(
       scrapeSku,
       options
@@ -1309,6 +1644,7 @@ module.exports = {
   BRAND,
   SITE_ORIGIN,
   MEDIA_ORIGIN,
+  GRAPHQL_URL,
   SOURCE_OFFICIAL,
   SOURCE_COLLECTIVE,
   SOURCE_TATA,
@@ -1331,8 +1667,10 @@ module.exports = {
   loadSitemapIndex,
   extractJsonLdProduct,
   extractNextData,
+  parseProductFromGraphql,
   mapProduct,
   fetchProductHtml,
+  enrichSkuFromGraphql,
   enrichSku,
   enrichSkuFromCollective,
   enrichSkuFromTataCliq,
