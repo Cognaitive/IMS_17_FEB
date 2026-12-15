@@ -1496,11 +1496,41 @@ async function enrichSkuOfficial(sku, options = {}) {
   const normalized = normalizeSku(sku);
   const scrapeSku = normalized.compact;
 
-  // Prefer Magento GraphQL first (fast; works when HTML PDP hangs on DO/WAF).
-  // preferFixture only affects HTML fixture lookup — it must NOT skip GraphQL.
-  // htmlPath / skipGraphql still force the HTML path (offline / repro).
+  // Offline / explicit HTML path.
   const forceHtml =
     Boolean(options.htmlPath) || options.skipGraphql === true;
+
+  // When a fixture exists, use it before any live GraphQL/HTML (DO/WAF often
+  // hangs). preferFixture must NOT skip GraphQL when no fixture is present.
+  if (!forceHtml && options.preferFixture) {
+    const fp = fixturePathForSku(options.fixtureDir, sku);
+    if (fp) {
+      try {
+        const { html, sourceUrl, fromFixture } = readFixtureHtml(
+          fp,
+          options.officialUrl || REF_URLS[normalized.compact] || null
+        );
+        const hay = html.toUpperCase().replace(/[.\-_\s]/g, "");
+        if (
+          hay.includes(normalized.compact) ||
+          hay.includes(normalized.dotted.replace(/\./g, ""))
+        ) {
+          const mapped = mapProduct(html, scrapeSku, sourceUrl);
+          if (normalized.typoFrom) {
+            mapped.sku = normalized.typoFrom;
+            mapped.officialSku = mapped.officialSku || normalized.compact;
+          }
+          mapped.fetchMode = fromFixture ? "fixture" : "live";
+          mapped.source = SOURCE_OFFICIAL;
+          applyTypoMeta(mapped, normalized);
+          if (options.delayMs) await sleep(options.delayMs);
+          return mapped;
+        }
+      } catch (err) {
+        console.warn(`  Longines fixture miss (${err.message}); continuing…`);
+      }
+    }
+  }
 
   if (!forceHtml) {
     try {

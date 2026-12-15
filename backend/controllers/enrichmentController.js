@@ -1553,12 +1553,23 @@ async function pullBrandEnrichment(req, res, {
 
     const resolved = await resolveRecord(product.sku, { liveScrape });
     if (!resolved.record) {
+      const rawReason =
+        resolved.reason || "No enrichment data found for this SKU";
+      const aborted =
+        resolved.aborted === true ||
+        /aborted|official PDP timed out|AbortError|ETIMEDOUT|timed out after/i.test(
+          String(rawReason)
+        );
+      const message = aborted
+        ? `No details found for ${product.sku} (official site timed out; no retailer match)`
+        : rawReason;
       return res.status(404).json({
         success: false,
-        message: resolved.reason || "No enrichment data found for this SKU",
+        message,
         data: {
           sku: product.sku,
           source: resolved.source,
+          aborted: Boolean(aborted),
           ...(resolved.retailerAttempts
             ? { retailerAttempts: resolved.retailerAttempts }
             : {}),

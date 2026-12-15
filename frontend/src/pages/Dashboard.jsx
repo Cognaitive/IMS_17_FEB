@@ -13,7 +13,6 @@ import {
   isEnrichableProduct,
   formatEnrichmentToast,
   formatEnrichmentErrorToast,
-  formatEnrichmentErrorToast,
 } from '../utils/enrichmentBrands'
 import {
   useProducts,

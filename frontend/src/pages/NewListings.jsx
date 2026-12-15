@@ -16,7 +16,6 @@ import {
   isEnrichableProduct,
   formatEnrichmentToast,
   formatEnrichmentErrorToast,
-  formatEnrichmentErrorToast,
 } from '../utils/enrichmentBrands'
 import { getImageUrls, getThumbnailUrl } from '../utils/imageUtils'
 import { canEditProducts as canEditProductsFor } from '../utils/roles'
