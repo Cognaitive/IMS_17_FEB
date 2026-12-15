@@ -539,6 +539,22 @@ const createProduct = async (req, res) => {
       productData.oldPrice = productData.price || 0;
     }
 
+    const skuKey = String(productData.sku || "").trim();
+    if (skuKey) {
+      const existingSku = await Product.findOne({
+        sku: new RegExp(`^${escapeRegex(skuKey)}$`, "i"),
+      })
+        .select("_id sku")
+        .lean();
+      if (existingSku) {
+        return res.status(400).json({
+          message: `SKU ${existingSku.sku} already exists`,
+          productId: existingSku._id,
+          sku: existingSku.sku,
+        });
+      }
+    }
+
     const product = await Product.create(productData);
 
     // Trigger background DO Spaces migration for any external/local image URLs
@@ -566,6 +582,21 @@ const createProduct = async (req, res) => {
 
     res.status(201).json({ success: true, data: product });
   } catch (error) {
+    if (error.code === 11000 && (error.keyPattern?.sku || /index:\s*sku_/i.test(error.message || ""))) {
+      const sku = error.keyValue?.sku || String(req.body?.sku || "").trim();
+      const existing = sku
+        ? await Product.findOne({
+            sku: new RegExp(`^${escapeRegex(sku)}$`, "i"),
+          })
+            .select("_id sku")
+            .lean()
+        : null;
+      const label = existing?.sku || sku;
+      return res.status(400).json({
+        message: label ? `SKU ${label} already exists` : "SKU already exists",
+        ...(existing?._id ? { productId: existing._id, sku: label } : {}),
+      });
+    }
     res.status(500).json({ message: error.message });
   }
 };
