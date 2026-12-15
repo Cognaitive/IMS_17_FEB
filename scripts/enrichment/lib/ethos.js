@@ -36,6 +36,21 @@ function compactSku(raw) {
     .replace(/[.\-_\s]/g, "");
 }
 
+/**
+ * Per-request cap that also respects an overall deadlineAt (epoch ms).
+ * Longines runs Ethos in parallel and must not let SKU search stack into a
+ * 30s+ serial hang after the other retailers already finished.
+ * Returns 0 when the budget is already gone.
+ */
+function ethosFetchBudget(options = {}, fallback = 25000) {
+  const cap =
+    Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : fallback;
+  if (options.deadlineAt == null) return cap;
+  const left = Number(options.deadlineAt) - Date.now();
+  if (left < 400) return 0;
+  return Math.min(cap, left);
+}
+
 function absUrl(url, base = ETHOS_ORIGIN) {
   if (!url) return "";
   const raw = String(url).trim();
@@ -116,6 +131,28 @@ function extractJsonLdProducts(html) {
 
 function extractLabeledSpecs(html) {
   const map = {};
+  const source = String(html || "");
+  // Visible spec table. Prefer this over flattened text — headings like
+  // "Movement" otherwise swallow the next label ("Features …").
+  const specPairRe =
+    /<span class="specName">([^<]+)<\/span>\s*<span class="specValue">([\s\S]*?)<\/span>/gi;
+  let sm;
+  while ((sm = specPairRe.exec(source))) {
+    const key = decodeEntities(sm[1]).replace(/\s+/g, " ").trim();
+    const val = decodeEntities(sm[2].replace(/<[^>]+>/g, " "))
+      .replace(/\s+/g, " ")
+      .trim();
+    if (key && val && !map[key]) map[key] = val;
+  }
+  // Dial colour is often only in the on-page product-view payload, not the table.
+  const quotedRe =
+    /"(Dial Colour|Dial Color|Movement|Case Material|Strap Material|Gender|Collection)"\s*:\s*"([^"]+)"/gi;
+  let qm;
+  while ((qm = quotedRe.exec(source))) {
+    const key = qm[1].trim();
+    const val = decodeEntities(qm[2]).replace(/\s+/g, " ").trim();
+    if (key && val && !map[key]) map[key] = val;
+  }
   const text = decodeEntities(
     String(html || "")
       .replace(/<script[\s\S]*?<\/script>/gi, " ")
@@ -160,7 +197,7 @@ function extractLabeledSpecs(html) {
       "i"
     );
     const m = text.match(re);
-    if (m && m[1]) map[label] = m[1].trim();
+    if (m && m[1] && !map[label]) map[label] = m[1].trim();
   }
   // Simpler pairwise fallbacks
   const pairRe =
@@ -193,7 +230,12 @@ function extractEthosImages(html, ld) {
     if (!/ethoswatches\.com\/.*catalog\/product/i.test(url)) return;
     if (/close-cookies|ethos-logo|menu\/|calibre\//i.test(url)) return;
     if (isRetailerBrandingUrl(url)) return;
-    const key = url.toLowerCase();
+    let key = url.toLowerCase();
+    try {
+      key = new URL(url).pathname.toLowerCase();
+    } catch {
+      // keep full URL
+    }
     if (seen.has(key)) return;
     seen.add(key);
     urls.push(url);
@@ -214,6 +256,34 @@ function extractEthosImages(html, ld) {
   }
 
   return urls.slice(0, 12);
+}
+
+/**
+ * When the gallery filenames include this reference, drop similar-watch
+ * images (Ethos PDPs embed other SKUs lower on the page). If nothing matches,
+ * keep the original list.
+ */
+function filterImagesToSku(urls, sku, modelNumber) {
+  const tokens = [];
+  const add = (raw) => {
+    const compact = compactSku(raw).toLowerCase();
+    if (compact.length >= 6) tokens.push(compact);
+    const dashed = String(raw || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[.\s_]+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "");
+    if (dashed.includes("-") && dashed.length >= 8) tokens.push(dashed);
+  };
+  add(sku);
+  add(modelNumber);
+  const unique = [...new Set(tokens)];
+  if (!unique.length) return urls;
+  const matched = urls.filter((u) =>
+    unique.some((t) => String(u).toLowerCase().includes(t))
+  );
+  return matched.length ? matched : urls;
 }
 
 function extractEthosPdpCandidates(html) {
@@ -299,9 +369,11 @@ async function resolveEthosUrlBySku(sku, options = {}) {
   const brandHint = options.brandHint || "";
   const guessed = guessEthosUrls(compact, options);
   for (const url of guessed.slice(0, 6)) {
+    const timeoutMs = ethosFetchBudget(options);
+    if (!timeoutMs) return null;
     try {
       const page = await fetchText(url, {
-        timeoutMs: options.timeoutMs || 25000,
+        timeoutMs,
         retries: 0,
         headers: { Referer: `${ETHOS_ORIGIN}/` },
       });
@@ -333,10 +405,12 @@ async function resolveEthosUrlBySku(sku, options = {}) {
 
   const candidates = [];
   for (const searchUrl of searchUrls) {
+    const timeoutMs = ethosFetchBudget(options);
+    if (!timeoutMs) return null;
     try {
       const res = await fetchText(searchUrl, {
-        timeoutMs: options.timeoutMs || 25000,
-        retries: 1,
+        timeoutMs,
+        retries: options.deadlineAt != null ? 0 : 1,
         headers: {
           Accept: "text/html",
           Referer: searchUrl.includes("bing.com")
@@ -363,9 +437,11 @@ async function resolveEthosUrlBySku(sku, options = {}) {
   }
 
   for (const url of candidates.slice(0, 8)) {
+    const timeoutMs = ethosFetchBudget(options);
+    if (!timeoutMs) return null;
     try {
       const page = await fetchText(url, {
-        timeoutMs: options.timeoutMs || 25000,
+        timeoutMs,
         headers: { Referer: `${ETHOS_ORIGIN}/` },
       });
       if (isCloudflareChallenge(page.text, page.status)) continue;
@@ -416,7 +492,11 @@ function mapEthosProduct(html, skuInput, sourceUrl, options = {}) {
       ? Number(ld.offers.price)
       : null;
 
-  const images = extractEthosImages(html, ld);
+  const images = filterImagesToSku(
+    extractEthosImages(html, ld),
+    compact,
+    modelNumber
+  );
 
   const { product, mapped: fieldMapped, unmapped: fieldUnmapped } =
     normalizeProductFields({
@@ -526,8 +606,15 @@ async function fetchEthosHtml(url, options = {}) {
   if (!resolved) {
     throw Object.assign(new Error("ethos: missing URL"), { code: "not_found" });
   }
+  const timeoutMs = ethosFetchBudget(options, 30000);
+  if (!timeoutMs) {
+    throw Object.assign(new Error("ethos: budget exhausted"), {
+      code: "not_found",
+      sourceUrl: resolved,
+    });
+  }
   const res = await fetchText(resolved, {
-    timeoutMs: options.timeoutMs || 30000,
+    timeoutMs,
     headers: {
       Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
       "Accept-Language": "en-IN,en;q=0.9",

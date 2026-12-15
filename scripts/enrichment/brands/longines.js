@@ -11,12 +11,12 @@
  *   1. Fixture / htmlPath when preferFixture
  *   2. Magento GraphQL on api.ecom.longines.com (fast; avoids AbortError on HTML PDP)
  *   3. HTML PDP via REF_URLS → sitemap → slug probe (slow fallback)
- *   4. On official miss: Collective + Tata + JIT + TGT in parallel (short timeout;
- *      Ethos opt-in)
+ *   4. On official miss: Collective + Tata + JIT + TGT + Ethos in parallel.
+ *      Ethos has its own ~5.5s budget so a slow search cannot add a serial hang.
  *
  * Specs + images from GraphQL product + attributeMetadata (same fields as
  * __NEXT_DATA__ ProductPageDocument / Additional / ProductAttributes).
- * HTML __NEXT_DATA__ / JSON-LD remain as fallbacks. No Ethos. No auto-publish.
+ * HTML __NEXT_DATA__ / JSON-LD remain as fallbacks. No auto-publish.
  * Retailer ok-path strips certificate / authenticity slides (same hygiene as
  * lib/retailerFallback.js).
  */
@@ -37,6 +37,9 @@ const {
 const {
   enrichFromJustInTime,
 } = require("../lib/justintime");
+const {
+  enrichFromEthos,
+} = require("../lib/ethos");
 const { auditProductImages } = require("../lib/retailerImageHygiene");
 const {
   normalizeProductFields,
@@ -62,6 +65,7 @@ const SOURCE_COLLECTIVE = "thecollective";
 const SOURCE_TATA = "tatacliq";
 const SOURCE_JIT = "justintime";
 const SOURCE_TGT = "tgtluxe";
+const SOURCE_ETHOS = "ethos";
 
 /**
  * Magento GraphQL — compact queries (whitespace-heavy named ops trip CF more often).
@@ -180,12 +184,23 @@ const JUSTINTIME_REF_URLS = {
     "https://justintime.in/products/longines-conquest-men-automatic-gold-dial-analog-stainless-steel-watch-l38354326",
 };
 
-/** Preference when several parallel retailers hit. */
+/**
+ * Known Ethos PDPs (compact → URL, no tracking params).
+ * L16484926: Heritage L1.648.4.92.6 — official longines.com aborts and
+ * Collective / Tata / JIT / TGT miss; Ethos has the PDP.
+ */
+const ETHOS_REF_URLS = {
+  L16484926:
+    "https://www.ethoswatches.com/product-longines-heritage-l1-648-4-92-6.html",
+};
+
+/** Preference when several parallel retailers hit. Ethos is the last resort. */
 const RETAILER_PREFERENCE = [
   "thecollective",
   "tatacliq",
   "justintime",
   "tgtluxe",
+  "ethos",
 ];
 
 const SITEMAP_URLS = [
@@ -196,10 +211,26 @@ const SITEMAP_URLS = [
 
 /** Per-retailer budget after official miss (Collective / Tata / JIT / TGT parallel). */
 const RETAILER_FALLBACK_TIMEOUT_MS = 12000;
+/**
+ * Ethos runs in the same parallel wave, but its whole attempt (PDP or SKU
+ * search) is capped here so it cannot recreate the old ~35s serial hang.
+ */
+const ETHOS_FALLBACK_TIMEOUT_MS = 5500;
 
 function retailerTimeoutMs(options = {}) {
   if (options.retailerTimeoutMs != null) return options.retailerTimeoutMs;
   return RETAILER_FALLBACK_TIMEOUT_MS;
+}
+
+function ethosTimeoutMs(options = {}) {
+  if (options.ethosTimeoutMs != null) return Number(options.ethosTimeoutMs);
+  if (
+    options.retailerTimeoutMs != null &&
+    Number(options.retailerTimeoutMs) < ETHOS_FALLBACK_TIMEOUT_MS
+  ) {
+    return Number(options.retailerTimeoutMs);
+  }
+  return ETHOS_FALLBACK_TIMEOUT_MS;
 }
 
 /** @type {Map<string, string>|null} dashSku → preferred PDP URL */
@@ -1349,7 +1380,8 @@ function shouldTryRetailerFallback(result, options = {}) {
     options.tataCliqOnly ||
     options.justInTimeOnly ||
     options.jitOnly ||
-    options.tgtLuxeOnly
+    options.tgtLuxeOnly ||
+    options.ethosOnly
   ) {
     return true;
   }
@@ -1358,7 +1390,8 @@ function shouldTryRetailerFallback(result, options = {}) {
     options.tataCliqUrl ||
     options.justInTimeUrl ||
     options.jitUrl ||
-    options.tgtLuxeUrl
+    options.tgtLuxeUrl ||
+    options.ethosUrl
   ) {
     return true;
   }
@@ -1545,6 +1578,52 @@ async function enrichSkuFromJustInTime(sku, options = {}) {
   }
 }
 
+async function enrichSkuFromEthos(sku, options = {}) {
+  const normalized = normalizeSku(sku);
+  try {
+    const product = await enrichFromEthos(normalized.compact, {
+      ethosUrl:
+        options.ethosUrl || ETHOS_REF_URLS[normalized.compact] || null,
+      resolveBySku: options.resolveEthosBySku !== false,
+      brandHint: BRAND,
+      refUrls: {
+        ...ETHOS_REF_URLS,
+        ...(options.ethosRefUrls || {}),
+      },
+      timeoutMs: options.timeoutMs,
+      deadlineAt: options.deadlineAt,
+      fixtureDir: options.fixtureDir || path.join(__dirname, "..", "fixtures"),
+      preferFixture: options.preferFixture,
+      ethosHtmlPath: options.ethosHtmlPath || null,
+    });
+    if (product.status !== "ok") return product;
+    if (normalized.typoFrom) {
+      product.sku = normalized.typoFrom;
+      product.officialSku = product.officialSku || normalized.compact;
+    } else {
+      product.sku = normalized.compact;
+    }
+    Object.assign(product, buildSeo(product, { metaDescription: "" }));
+    product.source = SOURCE_ETHOS;
+    product.warnings = product.warnings || [];
+    if (!product.warnings.includes("india_retailer_ethos_fallback")) {
+      product.warnings.push("india_retailer_ethos_fallback");
+    }
+    auditProductImages(product);
+    return applyTypoMeta(product, normalized);
+  } catch (err) {
+    return {
+      status: err.code || "error",
+      sku: normalized.typoFrom || normalized.compact,
+      brand: BRAND,
+      source: SOURCE_ETHOS,
+      reason: err.message,
+      sourceUrl: err.sourceUrl || null,
+      scrapedAt: new Date().toISOString(),
+    };
+  }
+}
+
 function isAbortishReason(reason, extra = {}) {
   if (extra && extra.aborted) return true;
   return /aborted|AbortError|timed?\s*out|ETIMEDOUT/i.test(
@@ -1697,6 +1776,13 @@ async function enrichSku(sku, options = {}) {
   if (options.tgtLuxeOnly) {
     return enrichSkuFromTgtLuxe(sku, options);
   }
+  if (options.ethosOnly) {
+    return enrichSkuFromEthos(sku, {
+      ...options,
+      timeoutMs: ethosTimeoutMs(options),
+      deadlineAt: Date.now() + ethosTimeoutMs(options),
+    });
+  }
 
   const officialResult = await enrichSkuOfficial(sku, options);
   if (officialResult.status === "ok") return officialResult;
@@ -1709,8 +1795,9 @@ async function enrichSku(sku, options = {}) {
     ...options,
     timeoutMs: retailerTimeoutMs(options),
   };
+  const ethosMs = ethosTimeoutMs(options);
   console.warn(
-    `  official miss (${officialResult.status}: ${officialResult.reason}); trying Collective / Tata / JIT / TGT in parallel (${retailerOpts.timeoutMs}ms)…`
+    `  official miss (${officialResult.status}: ${officialResult.reason}); trying Collective / Tata / JIT / TGT / Ethos in parallel (retailers ${retailerOpts.timeoutMs}ms, Ethos ${ethosMs}ms)…`
   );
 
   const jobs = [];
@@ -1746,6 +1833,18 @@ async function enrichSku(sku, options = {}) {
       }))
     );
   }
+  if (!options.skipEthos) {
+    jobs.push(
+      enrichSkuFromEthos(sku, {
+        ...retailerOpts,
+        timeoutMs: ethosMs,
+        deadlineAt: Date.now() + ethosMs,
+      }).then((r) => ({
+        id: "ethos",
+        product: r,
+      }))
+    );
+  }
 
   const settled = await Promise.all(jobs);
   const attempts = {};
@@ -1767,43 +1866,6 @@ async function enrichSku(sku, options = {}) {
     }
   }
 
-  if (!options.skipEthos && options.ethosOptIn) {
-    console.warn(`  parallel retailers miss; trying Ethos (opt-in)…`);
-    try {
-      const { enrichFromEthos } = require("../lib/ethos");
-      const {
-        ETHOS_REF_URLS,
-      } = require("../lib/retailerFallback");
-      const ethos = await enrichFromEthos(normalizeSku(sku).compact, {
-        brandHint: BRAND,
-        ethosUrl: options.ethosUrl || ETHOS_REF_URLS[normalizeSku(sku).compact] || null,
-        fixtureDir: options.fixtureDir || path.join(__dirname, "..", "fixtures"),
-        timeoutMs: retailerTimeoutMs(options),
-      });
-      attempts.ethos = {
-        status: ethos.status,
-        reason: ethos.reason || null,
-        sourceUrl: ethos.sourceUrl || null,
-      };
-      if (ethos.status === "ok") {
-        ethos.officialFallbackReason = officialResult.reason;
-        if (!ethos.warnings) ethos.warnings = [];
-        if (!ethos.warnings.includes("india_retailer_ethos_fallback")) {
-          ethos.warnings.push("india_retailer_ethos_fallback");
-        }
-        auditProductImages(ethos);
-        ethos.retailerAttempts = attempts;
-        return ethos;
-      }
-    } catch (err) {
-      attempts.ethos = {
-        status: err.code || "error",
-        reason: err.message,
-        sourceUrl: null,
-      };
-    }
-  }
-
   return softenOfficialMiss({
     ...officialResult,
     retailerAttempts: attempts,
@@ -1821,6 +1883,7 @@ module.exports = {
   SOURCE_TATA,
   SOURCE_JIT,
   SOURCE_TGT,
+  SOURCE_ETHOS,
   LOCALE,
   SKU_TYPO_MAP,
   REF_URLS,
@@ -1828,6 +1891,7 @@ module.exports = {
   TATA_CLIQ_REF_URLS,
   JUSTINTIME_REF_URLS,
   TGT_LUXE_REF_URLS,
+  ETHOS_REF_URLS,
   RETAILER_PREFERENCE,
   normalizeSku,
   resolveSkuTypo,
@@ -1851,5 +1915,6 @@ module.exports = {
   enrichSkuFromTataCliq,
   enrichSkuFromJustInTime,
   enrichSkuFromTgtLuxe,
+  enrichSkuFromEthos,
   shouldTryRetailerFallback,
 };
