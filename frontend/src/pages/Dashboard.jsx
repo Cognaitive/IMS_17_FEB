@@ -12,6 +12,8 @@ import { isUsnBrand } from '../utils/usn'
 import {
   isEnrichableProduct,
   formatEnrichmentToast,
+  formatEnrichmentErrorToast,
+  formatEnrichmentErrorToast,
 } from '../utils/enrichmentBrands'
 import {
   useProducts,
@@ -230,9 +232,7 @@ const Dashboard = () => {
         setSelectedProduct(res.data.product)
       }
     } catch (err) {
-      toast.error(
-        err.response?.data?.message || err.message || 'Get details failed'
-      )
+      toast.error(formatEnrichmentErrorToast(err))
     } finally {
       setEnrichmentBusy(null)
     }
@@ -366,7 +366,7 @@ const Dashboard = () => {
           if (isTimeoutErr(err)) timedOut += 1
           const reason = isTimeoutErr(err)
             ? 'timed out'
-            : err?.response?.data?.message || err?.message || 'failed'
+            : formatEnrichmentErrorToast(err)
           failures.push(`${skuLabel}: ${reason}`)
           return
         }

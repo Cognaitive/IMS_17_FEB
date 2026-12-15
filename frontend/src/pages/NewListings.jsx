@@ -15,6 +15,8 @@ import {
 import {
   isEnrichableProduct,
   formatEnrichmentToast,
+  formatEnrichmentErrorToast,
+  formatEnrichmentErrorToast,
 } from '../utils/enrichmentBrands'
 import { getImageUrls, getThumbnailUrl } from '../utils/imageUtils'
 import { canEditProducts as canEditProductsFor } from '../utils/roles'
@@ -270,9 +272,7 @@ const NewListings = () => {
         setSelectedProduct(res.data.product)
       }
     } catch (err) {
-      toast.error(
-        err.response?.data?.message || err.message || 'Get details failed'
-      )
+      toast.error(formatEnrichmentErrorToast(err))
     } finally {
       setBusyId(null)
     }

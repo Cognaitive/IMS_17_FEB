@@ -70,6 +70,56 @@ export function isEnrichableProduct(product) {
   return Boolean(getEnrichmentBrandKey(product?.brand))
 }
 
+/**
+ * Soften Get details errors so AbortError / official-timeout noise
+ * does not show as a scary fetch_failed toast when fallback already ran.
+ */
+export function formatEnrichmentErrorToast(err) {
+  const raw =
+    err?.response?.data?.message || err?.message || 'Get details failed'
+  const text = String(raw)
+  if (
+    /operation was aborted|AbortError|official (PDP )?timed out|^fetch_failed:/i.test(
+      text
+    )
+  ) {
+    return 'No product details found (official site unavailable)'
+  }
+  if (/timed?\s*out after|ETIMEDOUT|live scrape timed out/i.test(text)) {
+    return 'Get details timed out — try again'
+  }
+  return text
+}
+
+/**
+ * Soften enrichment errors for toasts.
+ * AbortError / official fetch_failed during Longines cascade should not look
+ * like a hard crash — especially when retailers also miss.
+ */
+export function formatEnrichmentErrorToast(err) {
+  const raw =
+    err?.response?.data?.message ||
+    err?.message ||
+    'Get details failed'
+  const data = err?.response?.data?.data || {}
+  if (
+    /operation was aborted|official PDP timed out|AbortError|ETIMEDOUT|timed out after/i.test(
+      String(raw)
+    ) ||
+    data?.aborted === true
+  ) {
+    const sku = data?.sku ? ` for ${data.sku}` : ''
+    return `No details found${sku} (official site timed out; no retailer match)`
+  }
+  if (/^fetch_failed:/i.test(String(raw))) {
+    return String(raw)
+      .replace(/^fetch_failed:\s*/i, '')
+      .replace(/\s+for https?:\/\/\S+/i, '')
+      .trim() || 'Get details failed'
+  }
+  return raw
+}
+
 /** Build toast message from enrich API response (fill/skip + near-match). */
 export function formatEnrichmentToast(res) {
   const fillCount = res?.data?.fillCount ?? res?.data?.fill?.length ?? 0

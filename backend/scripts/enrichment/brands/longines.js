@@ -1240,13 +1240,13 @@ async function fetchProductHtml(sku, options = {}) {
     );
   }
 
-  // Official HTML is heavy; floor above the global 12s live-scrape fetch budget
-  // so AbortController does not kill REF-resolved PDPs mid-download.
-  const OFFICIAL_FETCH_FLOOR_MS = 28000;
-  const officialTimeoutMs = Math.max(
-    options.timeoutMs || 45000,
-    OFFICIAL_FETCH_FLOOR_MS
-  );
+  // Fail-fast: longines.com often hangs on DO/WAF. Do not floor to 28s —
+  // that burns the live-scrape budget before Collective/Tata/TGT can run.
+  // GraphQL is preferred; HTML is a short secondary attempt only.
+  const officialTimeoutMs =
+    options.htmlTimeoutMs ||
+    options.timeoutMs ||
+    8000;
 
   let res;
   try {
@@ -1262,7 +1262,7 @@ async function fetchProductHtml(sku, options = {}) {
     throw Object.assign(
       new Error(
         aborted
-          ? `fetch_failed: This operation was aborted for ${url}`
+          ? `fetch_failed: official PDP timed out for ${url}`
           : `fetch_failed: ${err.message} for ${url}`
       ),
       { code: "fetch_failed", sourceUrl: url, aborted: Boolean(aborted) }
@@ -1469,15 +1469,68 @@ async function enrichSkuFromTgtLuxe(sku, options = {}) {
   }
 }
 
+function isAbortishReason(reason, extra = {}) {
+  if (extra && extra.aborted) return true;
+  return /aborted|AbortError|timed?\s*out|ETIMEDOUT/i.test(
+    String(reason || "")
+  );
+}
+
+/** User-facing miss copy — never surface raw AbortError / fetch_failed URLs. */
+function softenOfficialMiss(result) {
+  if (!result || result.status === "ok") return result;
+  const reason = String(result.reason || "");
+  if (!isAbortishReason(reason, result) && !/^fetch_failed:/i.test(reason)) {
+    return result;
+  }
+  const sku = result.sku || "SKU";
+  return {
+    ...result,
+    status: "not_found",
+    reason: `No Longines details for ${sku} (official site unavailable; no India retailer match)`,
+    aborted: true,
+  };
+}
+
 async function enrichSkuOfficial(sku, options = {}) {
   const normalized = normalizeSku(sku);
   const scrapeSku = normalized.compact;
 
-  // Fixtures / explicit HTML path stay HTML-first (offline / repro).
+  // Offline / explicit HTML path.
   const forceHtml =
-    options.htmlPath ||
-    options.preferFixture ||
-    options.skipGraphql === true;
+    Boolean(options.htmlPath) || options.skipGraphql === true;
+
+  // When a fixture exists, use it before any live GraphQL/HTML (DO/WAF often
+  // hangs). preferFixture must NOT skip GraphQL when no fixture is present.
+  if (!forceHtml && options.preferFixture) {
+    const fp = fixturePathForSku(options.fixtureDir, sku);
+    if (fp) {
+      try {
+        const { html, sourceUrl, fromFixture } = readFixtureHtml(
+          fp,
+          options.officialUrl || REF_URLS[normalized.compact] || null
+        );
+        const hay = html.toUpperCase().replace(/[.\-_\s]/g, "");
+        if (
+          hay.includes(normalized.compact) ||
+          hay.includes(normalized.dotted.replace(/\./g, ""))
+        ) {
+          const mapped = mapProduct(html, scrapeSku, sourceUrl);
+          if (normalized.typoFrom) {
+            mapped.sku = normalized.typoFrom;
+            mapped.officialSku = mapped.officialSku || normalized.compact;
+          }
+          mapped.fetchMode = fromFixture ? "fixture" : "live";
+          mapped.source = SOURCE_OFFICIAL;
+          applyTypoMeta(mapped, normalized);
+          if (options.delayMs) await sleep(options.delayMs);
+          return mapped;
+        }
+      } catch (err) {
+        console.warn(`  Longines fixture miss (${err.message}); continuing…`);
+      }
+    }
+  }
 
   if (!forceHtml) {
     try {
@@ -1499,6 +1552,7 @@ async function enrichSkuOfficial(sku, options = {}) {
           source: SOURCE_OFFICIAL,
           reason: err.message,
           sourceUrl: err.sourceUrl || GRAPHQL_URL,
+          aborted: Boolean(err.aborted),
           scrapedAt: new Date().toISOString(),
         };
       }
@@ -1546,6 +1600,7 @@ async function enrichSkuOfficial(sku, options = {}) {
       source: SOURCE_OFFICIAL,
       reason: err.message,
       sourceUrl: err.sourceUrl || null,
+      aborted: Boolean(err.aborted),
       scrapedAt: new Date().toISOString(),
     };
   }
@@ -1568,7 +1623,7 @@ async function enrichSku(sku, options = {}) {
   if (officialResult.status === "ok") return officialResult;
 
   if (!shouldTryRetailerFallback(officialResult, options)) {
-    return officialResult;
+    return softenOfficialMiss(officialResult);
   }
 
   const retailerOpts = {
@@ -1657,10 +1712,10 @@ async function enrichSku(sku, options = {}) {
     }
   }
 
-  return {
+  return softenOfficialMiss({
     ...officialResult,
     retailerAttempts: attempts,
-  };
+  });
 }
 
 
