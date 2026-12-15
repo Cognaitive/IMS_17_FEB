@@ -103,6 +103,91 @@ async function applyOrderItemSoldUsns({
   return { ok: true, soldUsns: chosen };
 }
 
+/**
+ * Walk-in / IMS manual sale (no order): remove USNs from product.availableUsns
+ * and insert UsnSale rows. Idempotent on product+usn (non-voided).
+ */
+async function markManualUsnsSold({
+  product,
+  requestedUsns,
+  staff,
+  soldAt = new Date(),
+  source = "ims_sale",
+}) {
+  if (!product || !isUsnBrand(product.brand)) {
+    return { ok: false, message: "Product brand does not support USN tracking" };
+  }
+
+  let chosen = normalizeUsnList(requestedUsns);
+  if (chosen.length === 0) {
+    return { ok: false, message: "At least one USN is required" };
+  }
+
+  const available = normalizeUsnList(product.availableUsns);
+  const availableLower = new Map(available.map((u) => [u.toLowerCase(), u]));
+  const missing = chosen.filter((u) => !availableLower.has(u.toLowerCase()));
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      message: `USN(s) not available on product: ${missing.join(", ")}`,
+    };
+  }
+
+  chosen = chosen.map((u) => availableLower.get(u.toLowerCase()) || u);
+
+  const existing = await UsnSale.find({
+    product: product._id,
+    usn: { $in: chosen },
+    voided: { $ne: true },
+  })
+    .select("usn")
+    .lean();
+  const alreadySet = new Set(
+    existing.map((r) => String(r.usn || "").toLowerCase()).filter(Boolean)
+  );
+  const alreadySold = chosen.filter((u) => alreadySet.has(u.toLowerCase()));
+  const toInsert = chosen.filter((u) => !alreadySet.has(u.toLowerCase()));
+
+  const removeSet = new Set(chosen.map((u) => u.toLowerCase()));
+  const nextAvailable = available.filter((u) => !removeSet.has(u.toLowerCase()));
+  if (nextAvailable.length !== available.length) {
+    product.availableUsns = nextAvailable;
+    await product.save();
+  }
+
+  const when = soldAt instanceof Date && !Number.isNaN(soldAt.getTime())
+    ? soldAt
+    : new Date();
+
+  if (toInsert.length) {
+    await UsnSale.insertMany(
+      toInsert.map((usn) => ({
+        product: product._id,
+        brand: product.brand || "",
+        sku: product.sku || "",
+        usn,
+        order: null,
+        orderNumber: "",
+        source,
+        soldAt: when,
+        soldBy: staff?.id || staff?._id || null,
+        soldByName: staff?.name || "",
+        soldByEmail: staff?.email || "",
+        voided: false,
+      }))
+    );
+  }
+
+  return {
+    ok: true,
+    soldUsns: chosen,
+    soldNew: toInsert,
+    alreadySold,
+    availableUsns: nextAvailable,
+    soldAt: when,
+  };
+}
+
 /** On order cancel: void UsnSale rows and return USNs to product.availableUsns. */
 async function restoreOrderSoldUsns(order) {
   if (!order?.items?.length) return;
@@ -139,5 +224,6 @@ async function restoreOrderSoldUsns(order) {
 
 module.exports = {
   applyOrderItemSoldUsns,
+  markManualUsnsSold,
   restoreOrderSoldUsns,
 };

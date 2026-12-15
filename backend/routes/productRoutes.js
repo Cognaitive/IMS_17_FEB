@@ -12,6 +12,8 @@ const {
   bulkPatchProducts,
   bulkDeleteProducts,
   getProductUsnSales,
+  markProductUsnsSold,
+  markUsnsSoldBySku,
 } = require("../controllers/productController");
 const {
   pullBalmainEnrichment,
@@ -42,8 +44,10 @@ router.get("/brands/list", getBrands);
 router.get("/listing-audit", getListingAudit);
 router.patch("/bulk/update", bulkPatchProducts);
 router.post("/bulk/delete", bulkDeleteProducts);
+router.post("/usn-sales/mark", markUsnsSoldBySku);
 router.get("/", getProducts);
 router.get("/:id/usn-sales", getProductUsnSales);
+router.post("/:id/usn-sales", markProductUsnsSold);
 router.get("/:id", getProduct);
 router.post("/", createProduct);
 router.put("/:id", updateProduct);

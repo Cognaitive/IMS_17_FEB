@@ -15,14 +15,72 @@ const {
 const { gatePublishPriceAnomaly } = require("../utils/publishPriceGate");
 const { gateInventoryWrite } = require("../utils/inventoryAnomaly");
 const { gateBrandSkuWrite } = require("../utils/brandSkuAnomaly");
-const { sanitizeProductUsns } = require("../utils/usn");
+const { sanitizeProductUsns, isUsnBrand, normalizeUsnList } = require("../utils/usn");
 const { migrateUrlsToDoSpaces, migrateUrlsToDoSpacesInBackground } = require("../utils/doSpacesImageMigrator");
-const { isStaff, canAccessBrand, staffWriteError } = require("../utils/staffPermissions");
+const { isStaff, isStoreAdmin, canAccessBrand, staffWriteError } = require("../utils/staffPermissions");
+const { generateProductSlug } = require("../utils/slugify");
 const {
   createdAuthorshipFields,
   updatedAuthorshipFields,
 } = require("../utils/listingAuthorship");
 const UsnSale = require("../models/UsnSale");
+const { markManualUsnsSold } = require("../services/usnService");
+
+/** Escape a string for use inside a RegExp. */
+const escapeRegex = (value) =>
+  String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Owner/admin only may change SKU. Rejects duplicates (case-insensitive).
+ * Mutates `updateData` to set slug when SKU actually changes.
+ * @returns {{ ok: true } | { ok: false, status: number, message: string }}
+ */
+const assertSkuChangeAllowed = async (user, currentProduct, updateData) => {
+  if (updateData.sku === undefined) return { ok: true };
+
+  const nextSku = String(updateData.sku || "").trim();
+  const currentSku = String(currentProduct?.sku || "").trim();
+  if (nextSku.toLowerCase() === currentSku.toLowerCase()) {
+    // Normalize whitespace/casing without treating as a rename.
+    updateData.sku = nextSku || currentSku;
+    return { ok: true };
+  }
+
+  if (!isStoreAdmin(user)) {
+    return {
+      ok: false,
+      status: 403,
+      message: "Only owner/admin can change product SKU",
+    };
+  }
+
+  if (!nextSku) {
+    return { ok: false, status: 400, message: "SKU cannot be empty" };
+  }
+
+  updateData.sku = nextSku;
+
+  const conflict = await Product.findOne({
+    _id: { $ne: currentProduct._id },
+    sku: new RegExp(`^${escapeRegex(nextSku)}$`, "i"),
+  })
+    .select("_id sku")
+    .lean();
+
+  if (conflict) {
+    return {
+      ok: false,
+      status: 400,
+      message: `SKU already exists: ${conflict.sku}`,
+    };
+  }
+
+  const brandForSlug =
+    updateData.brand !== undefined ? updateData.brand : currentProduct.brand;
+  updateData.slug = generateProductSlug(brandForSlug, nextSku);
+
+  return { ok: true };
+};
 
 /** Audit rejected inventory writes without applying them. */
 const logBlockedInventoryAttempt = (req, product, gate) => {
@@ -549,6 +607,11 @@ const updateProduct = async (req, res) => {
     delete updateData.confirmInventoryAnomaly;
     delete updateData.confirmBrandSkuAnomaly;
 
+    const skuGate = await assertSkuChangeAllowed(req.user, currentProduct, updateData);
+    if (!skuGate.ok) {
+      return res.status(skuGate.status).json({ message: skuGate.message });
+    }
+
     const mergedForBrandSku = { ...currentProduct.toObject(), ...updateData };
     const brandSkuGate = gateBrandSkuWrite(updateData, mergedForBrandSku, req.body || {});
     if (!brandSkuGate.ok) {
@@ -708,6 +771,11 @@ const patchProduct = async (req, res) => {
       updateObj[key] = updates[key];
     }
     applyImageNormalization(updateObj);
+
+    const skuGate = await assertSkuChangeAllowed(req.user, currentProduct, updateObj);
+    if (!skuGate.ok) {
+      return res.status(skuGate.status).json({ message: skuGate.message });
+    }
 
     const brandForUsn =
       updateObj.brand !== undefined ? updateObj.brand : currentProduct.brand;
@@ -886,6 +954,21 @@ const bulkPatchProducts = async (req, res) => {
       const denied = staffWriteError(req.user, product, updateObj);
       if (denied) {
         return res.status(403).json({ message: `${product.sku || product._id}: ${denied}` });
+      }
+    }
+
+    if (updateObj.sku !== undefined) {
+      for (const product of products) {
+        const perProduct = { ...updateObj };
+        const skuGate = await assertSkuChangeAllowed(req.user, product, perProduct);
+        if (!skuGate.ok) {
+          return res.status(skuGate.status).json({
+            message: `${product.sku || product._id}: ${skuGate.message}`,
+          });
+        }
+        // Bulk same-SKU would conflict uniqueness; assertSkuChangeAllowed already rejects that.
+        if (perProduct.slug) updateObj.slug = perProduct.slug;
+        if (perProduct.sku !== undefined) updateObj.sku = perProduct.sku;
       }
     }
 
@@ -1363,6 +1446,237 @@ const getProductUsnSales = async (req, res) => {
   }
 };
 
+
+const parseSoldAt = (value) => {
+  if (value === undefined || value === null || value === "") return new Date();
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return d;
+};
+
+const canMarkUsnSold = (user, brand) => {
+  if (isStaff(user) && user.canEditProducts === false) {
+    return "Your account is view-only";
+  }
+  if (!canAccessBrand(user, brand)) {
+    return "You don't have access to this brand";
+  }
+  return null;
+};
+
+// @desc    Mark USNs sold for a product (walk-in / IMS, no order)
+// @route   POST /api/products/:id/usn-sales
+// @access  Private (IMS)
+const markProductUsnsSold = async (req, res) => {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) {
+      return res.status(404).json({ message: "Product not found" });
+    }
+    const denied = canMarkUsnSold(req.user, product.brand);
+    if (denied) {
+      return res.status(403).json({ message: denied });
+    }
+    if (!isUsnBrand(product.brand)) {
+      return res.status(400).json({
+        message: "USN sales are only for Longines / Rado / Tissot",
+      });
+    }
+
+    const soldAt = parseSoldAt(req.body?.soldAt);
+    if (!soldAt) {
+      return res.status(400).json({ message: "Invalid soldAt date" });
+    }
+
+    const result = await markManualUsnsSold({
+      product,
+      requestedUsns: req.body?.usns,
+      staff: req.user,
+      soldAt,
+      source: "ims_sale",
+    });
+    if (!result.ok) {
+      return res.status(400).json({ message: result.message });
+    }
+
+    res.json({
+      success: true,
+      data: {
+        productId: product._id,
+        sku: product.sku,
+        brand: product.brand,
+        soldUsns: result.soldUsns,
+        soldNew: result.soldNew,
+        alreadySold: result.alreadySold,
+        availableUsns: result.availableUsns,
+        soldAt: result.soldAt,
+      },
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * Parse bulk lines: "SKU: USN", "SKU,USN", "SKU\tUSN", "SKU USN" (last token = USN).
+ */
+const parseBulkSkuUsnLines = (raw) => {
+  const text = String(raw || "");
+  const lines = text.split(/\r?\n/);
+  const items = [];
+  const errors = [];
+  lines.forEach((line, idx) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) return;
+    let sku = "";
+    let usn = "";
+    const colon = trimmed.match(/^(.+?)\s*[:=]\s*(.+)$/);
+    if (colon) {
+      sku = colon[1].trim();
+      usn = colon[2].trim();
+    } else if (trimmed.includes(",") || trimmed.includes("\t")) {
+      const parts = trimmed.split(/[,\t]/).map((p) => p.trim()).filter(Boolean);
+      if (parts.length >= 2) {
+        sku = parts[0];
+        usn = parts.slice(1).join(" ");
+      }
+    } else {
+      const parts = trimmed.split(/\s+/);
+      if (parts.length >= 2) {
+        usn = parts[parts.length - 1];
+        sku = parts.slice(0, -1).join(" ");
+      }
+    }
+    if (!sku || !usn) {
+      errors.push({ line: idx + 1, raw: trimmed, message: "Expected SKU: USN" });
+      return;
+    }
+    items.push({ sku, usn, line: idx + 1 });
+  });
+  return { items, errors };
+};
+
+// @desc    Mark USNs sold by SKU (single or bulk paste)
+// @route   POST /api/products/usn-sales/mark
+// @access  Private (IMS)
+const markUsnsSoldBySku = async (req, res) => {
+  try {
+    let pairs = [];
+    const parseErrors = [];
+
+    if (typeof req.body?.bulkText === "string" && req.body.bulkText.trim()) {
+      const parsed = parseBulkSkuUsnLines(req.body.bulkText);
+      pairs = parsed.items;
+      parseErrors.push(...parsed.errors);
+    } else if (Array.isArray(req.body?.items) && req.body.items.length) {
+      pairs = req.body.items.map((row, idx) => ({
+        sku: String(row?.sku || row?.model || "").trim(),
+        usn: String(row?.usn || row?.serial || "").trim(),
+        line: idx + 1,
+      }));
+    } else if (req.body?.sku && req.body?.usn) {
+      pairs = [
+        {
+          sku: String(req.body.sku).trim(),
+          usn: String(req.body.usn).trim(),
+          line: 1,
+        },
+      ];
+    }
+
+    pairs = pairs.filter((p) => p.sku && p.usn);
+    if (pairs.length === 0) {
+      return res.status(400).json({
+        message: "Provide sku+usn, items[], or bulkText lines like SKU: USN",
+        parseErrors,
+      });
+    }
+
+    const soldAt = parseSoldAt(req.body?.soldAt);
+    if (!soldAt) {
+      return res.status(400).json({ message: "Invalid soldAt date" });
+    }
+
+    // Group by SKU so we touch each product once
+    /** @type {Map<string, { sku: string, usns: string[], lines: number[] }>} */
+    const bySku = new Map();
+    for (const p of pairs) {
+      const key = p.sku.toLowerCase();
+      if (!bySku.has(key)) {
+        bySku.set(key, { sku: p.sku, usns: [], lines: [] });
+      }
+      const g = bySku.get(key);
+      g.usns.push(p.usn);
+      g.lines.push(p.line);
+    }
+
+    const results = [];
+    const failures = [...parseErrors];
+
+    for (const group of bySku.values()) {
+      const product = await Product.findOne({
+        sku: new RegExp(`^${escapeRegex(group.sku)}$`, "i"),
+      });
+      if (!product) {
+        failures.push({
+          sku: group.sku,
+          usns: group.usns,
+          message: `No product for SKU ${group.sku}`,
+        });
+        continue;
+      }
+      const denied = canMarkUsnSold(req.user, product.brand);
+      if (denied) {
+        failures.push({ sku: product.sku, usns: group.usns, message: denied });
+        continue;
+      }
+      if (!isUsnBrand(product.brand)) {
+        failures.push({
+          sku: product.sku,
+          usns: group.usns,
+          message: "Not a USN brand (Longines / Rado / Tissot)",
+        });
+        continue;
+      }
+
+      const result = await markManualUsnsSold({
+        product,
+        requestedUsns: normalizeUsnList(group.usns),
+        staff: req.user,
+        soldAt,
+        source: "ims_sale",
+      });
+      if (!result.ok) {
+        failures.push({
+          sku: product.sku,
+          usns: group.usns,
+          message: result.message,
+        });
+        continue;
+      }
+      results.push({
+        productId: product._id,
+        sku: product.sku,
+        brand: product.brand,
+        soldUsns: result.soldUsns,
+        soldNew: result.soldNew,
+        alreadySold: result.alreadySold,
+        availableUsns: result.availableUsns,
+        soldAt: result.soldAt,
+      });
+    }
+
+    const status =
+      results.length === 0 ? 400 : failures.length > 0 ? 207 : 200;
+    res.status(status).json({
+      success: results.length > 0,
+      data: { results, failures, soldAt },
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
 module.exports = {
   getProducts,
   getProduct,
@@ -1375,6 +1689,8 @@ module.exports = {
   bulkPatchProducts,
   bulkDeleteProducts,
   getProductUsnSales,
+  markProductUsnsSold,
+  markUsnsSoldBySku,
   updateDashboardStatsInBackground,
   clearBrandsCache,
 };

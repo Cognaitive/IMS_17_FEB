@@ -13,8 +13,16 @@ const USN_MANDATORY = false;
 
 const USN_BRANDS = new Set(["longines", "rado", "tissot"]);
 
+function normalizeUsnBrand(brand) {
+  return String(brand || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+watches?$/i, "")
+    .trim();
+}
+
 function isUsnBrand(brand) {
-  return USN_BRANDS.has(String(brand || "").trim().toLowerCase());
+  return USN_BRANDS.has(normalizeUsnBrand(brand));
 }
 
 /** Trim, drop empties, de-dupe case-insensitively (keep first casing). */
