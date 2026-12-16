@@ -24,10 +24,69 @@ function compactSku(raw) {
     .replace(/[.\-\s]/g, "");
 }
 
+function isGoogleHost(hostname) {
+  const host = String(hostname || "")
+    .toLowerCase()
+    .replace(/\.$/, "")
+    .replace(/^www\./, "");
+  if (host === "google.com" || host.endsWith(".google.com")) return true;
+  // google.co.in, google.co.uk, google.com.au, and other country search hosts
+  return /^google\.(?:[a-z]{2,3})(?:\.[a-z]{2})?$/.test(host);
+}
+
+function firstHttpUrl(...values) {
+  for (const value of values) {
+    const inner = String(value || "").trim();
+    if (/^https?:\/\//i.test(inner)) return inner;
+  }
+  return "";
+}
+
+/**
+ * Staff often paste a Google result redirect (`/url?url=` or `/url?q=`)
+ * instead of the retailer PDP. Peel those (and AMP `/amp/s/`) before
+ * retailer detection. Non-Google URLs are returned unchanged.
+ */
+function unwrapRetailerUrl(raw) {
+  let current = String(raw || "")
+    .trim()
+    .replace(/&amp;/gi, "&");
+  for (let hop = 0; hop < 4; hop++) {
+    let parsed;
+    try {
+      parsed = new URL(current);
+    } catch {
+      return current;
+    }
+    if (!isGoogleHost(parsed.hostname)) return current;
+    const path = parsed.pathname.replace(/\/+$/, "") || "/";
+    if (path === "/url") {
+      const inner = firstHttpUrl(
+        parsed.searchParams.get("url"),
+        parsed.searchParams.get("q"),
+        parsed.searchParams.get("u")
+      );
+      if (!inner || inner === current) return current;
+      current = inner;
+      continue;
+    }
+    if (path.startsWith("/amp/s/")) {
+      const rest = parsed.pathname.replace(/^\/amp\/s\//, "").replace(/\/+$/, "");
+      if (!rest) return current;
+      const next = `https://${rest}${parsed.search || ""}`;
+      if (next === current) return current;
+      current = next;
+      continue;
+    }
+    return current;
+  }
+  return current;
+}
+
 function detectRetailerFromUrl(url) {
   let host = "";
   try {
-    host = new URL(String(url || "").trim()).hostname.toLowerCase();
+    host = new URL(unwrapRetailerUrl(url)).hostname.toLowerCase();
   } catch {
     return null;
   }
@@ -48,7 +107,7 @@ function detectRetailerFromUrl(url) {
  * @param {{ brandHint?: string, timeoutMs?: number }} [options]
  */
 async function enrichFromCompetitorUrl(sku, url, options = {}) {
-  const sourceUrl = String(url || "").trim();
+  const sourceUrl = unwrapRetailerUrl(url);
   if (!sourceUrl) {
     return { status: "error", reason: "Competitor URL is required" };
   }
@@ -130,6 +189,7 @@ async function enrichFromCompetitorUrl(sku, url, options = {}) {
 module.exports = {
   SUPPORTED,
   compactSku,
+  unwrapRetailerUrl,
   detectRetailerFromUrl,
   enrichFromCompetitorUrl,
 };
