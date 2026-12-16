@@ -28,6 +28,7 @@ const {
 const {
   enrichFromCompetitorUrl,
   detectRetailerFromUrl,
+  resolveRetailerUrl,
   SUPPORTED: COMPETITOR_URL_SUPPORTED,
 } = require("../scripts/enrichment/lib/competitorUrlEnrich");
 const MismatchReport = require("../models/MismatchReport");
@@ -2232,7 +2233,8 @@ const reportProductMismatch = async (req, res) => {
       isPublished: product.isPublished === true,
     };
 
-    const retailer = detectRetailerFromUrl(url);
+    const resolvedUrl = await resolveRetailerUrl(url);
+    const retailer = detectRetailerFromUrl(resolvedUrl);
     if (!retailer) {
       const saved = await persistMismatchReport({
         reportId,
@@ -2249,7 +2251,7 @@ const reportProductMismatch = async (req, res) => {
       });
     }
 
-    const scraped = await enrichFromCompetitorUrl(product.sku, url, {
+    const scraped = await enrichFromCompetitorUrl(product.sku, resolvedUrl, {
       brandHint: product.brand || "Watch",
     });
     if (!scraped || scraped.status !== "ok") {
