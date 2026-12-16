@@ -288,14 +288,19 @@ const MismatchQueue = () => {
                           {row.reason ? ` · ${row.reason}` : ''}
                         </span>
                       ) : (
-                        <a
-                          href={row.competitorUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="mismatch-url"
-                        >
-                          {row.proposal?.source || 'Open URL'}
-                        </a>
+                        <>
+                          <a
+                            href={row.competitorUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="mismatch-url"
+                          >
+                            {row.proposal?.source || 'Open URL'}
+                          </a>
+                          {row.errorMessage ? (
+                            <div className="admin-email">{row.errorMessage}</div>
+                          ) : null}
+                        </>
                       )}
                     </td>
                     <td>

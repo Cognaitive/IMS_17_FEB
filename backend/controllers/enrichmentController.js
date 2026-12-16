@@ -2173,6 +2173,61 @@ function mismatchReporterFields(user) {
   };
 }
 
+/** Short confirmation when auto-apply did not run. The full reason stays on the queue row. */
+function queuedMismatchMessage(reason) {
+  let text = String(reason || "could not apply this link automatically")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (/^unsupported retailer url/i.test(text)) {
+    text = "unsupported retailer link";
+  } else if (/pdp had no product data/i.test(text)) {
+    text = "Tata page had no product data";
+  } else {
+    text = text.replace(/^[a-z0-9]+:\s*/i, "");
+  }
+  if (text.length > 180) text = `${text.slice(0, 177)}…`;
+  return `Queued — ${text}`;
+}
+
+/**
+ * Auto-apply failed. Keep the pasted URL on the queue (pending) and tell the
+ * employee it was saved, instead of a red toast that looks like nothing was stored.
+ */
+async function queueUnappliedMismatch(res, { reportId, baseReport, reason, proposal }) {
+  const errorMessage = String(reason || "Could not apply automatically").trim();
+  const saved = await persistMismatchReport({
+    reportId,
+    payload: {
+      ...baseReport,
+      status: "pending",
+      errorMessage,
+      proposal: proposal || {
+        sourceUrl: baseReport.competitorUrl,
+      },
+    },
+  });
+  if (!saved) {
+    return res.status(500).json({
+      success: false,
+      message: errorMessage || "Could not save mismatch report",
+    });
+  }
+  return res.json({
+    success: true,
+    queued: true,
+    needsConfirm: false,
+    message: queuedMismatchMessage(errorMessage),
+    data: {
+      reportId: saved._id,
+      status: "pending",
+      queued: true,
+      errorMessage,
+      note: baseReport.note || undefined,
+      sourceUrl: (proposal && proposal.sourceUrl) || baseReport.competitorUrl,
+    },
+  });
+}
+
 // @desc    Report mismatch — staff pastes competitor PDP URL + note; scrape and
 //          propose/apply gallery (+ title/price if present). Confirm required for
 //          published listings; auto-apply for unpublished. Always writes a queue row.
@@ -2215,13 +2270,6 @@ const reportProductMismatch = async (req, res) => {
         message: "Competitor URL is required",
       });
     }
-    if (!product.sku || !String(product.sku).trim()) {
-      return res.status(400).json({
-        success: false,
-        message: "Product has no SKU — cannot match competitor PDP",
-      });
-    }
-
     const baseReport = {
       productId: product._id,
       sku: product.sku || "",
@@ -2233,21 +2281,21 @@ const reportProductMismatch = async (req, res) => {
       isPublished: product.isPublished === true,
     };
 
+    if (!product.sku || !String(product.sku).trim()) {
+      return queueUnappliedMismatch(res, {
+        reportId,
+        baseReport,
+        reason: "Product has no SKU — cannot match competitor PDP",
+      });
+    }
+
     const resolvedUrl = await resolveRetailerUrl(url);
     const retailer = detectRetailerFromUrl(resolvedUrl);
     if (!retailer) {
-      const saved = await persistMismatchReport({
+      return queueUnappliedMismatch(res, {
         reportId,
-        payload: {
-          ...baseReport,
-          status: "failed",
-          errorMessage: `Unsupported retailer URL. Paste a PDP from ${COMPETITOR_URL_SUPPORTED}.`,
-        },
-      });
-      return res.status(400).json({
-        success: false,
-        message: `Unsupported retailer URL. Paste a PDP from ${COMPETITOR_URL_SUPPORTED}.`,
-        data: { reportId: saved?._id },
+        baseReport,
+        reason: `Unsupported retailer URL. Paste a PDP from ${COMPETITOR_URL_SUPPORTED}.`,
       });
     }
 
@@ -2259,26 +2307,13 @@ const reportProductMismatch = async (req, res) => {
         scraped?.reason ||
         scraped?.status ||
         "Could not pull details from that competitor URL";
-      const saved = await persistMismatchReport({
+      return queueUnappliedMismatch(res, {
         reportId,
-        payload: {
-          ...baseReport,
-          status: "failed",
-          errorMessage: message,
-          proposal: {
-            source: scraped?.source || retailer,
-            sourceUrl: scraped?.sourceUrl || url,
-          },
-        },
-      });
-      return res.status(404).json({
-        success: false,
-        message,
-        data: {
+        baseReport,
+        reason: message,
+        proposal: {
           source: scraped?.source || retailer,
           sourceUrl: scraped?.sourceUrl || url,
-          note: note || undefined,
-          reportId: saved?._id,
         },
       });
     }
@@ -2295,28 +2330,13 @@ const reportProductMismatch = async (req, res) => {
 
     const { patch, fill } = buildMismatchPatch(incoming);
     if (fill.length === 0) {
-      const message =
-        "Competitor page had no usable images, title, or price to apply";
-      const saved = await persistMismatchReport({
+      return queueUnappliedMismatch(res, {
         reportId,
-        payload: {
-          ...baseReport,
-          status: "failed",
-          errorMessage: message,
-          proposal: {
-            source: scraped.source || retailer,
-            sourceUrl: scraped.sourceUrl || url,
-          },
-        },
-      });
-      return res.status(400).json({
-        success: false,
-        message,
-        data: {
+        baseReport,
+        reason: "Competitor page had no usable images, title, or price to apply",
+        proposal: {
           source: scraped.source || retailer,
           sourceUrl: scraped.sourceUrl || url,
-          note: note || undefined,
-          reportId: saved?._id,
         },
       });
     }
@@ -2453,21 +2473,20 @@ const reportProductMismatch = async (req, res) => {
     });
   } catch (error) {
     console.error("Mismatch report failed:", error);
-    if (product) {
-      await persistMismatchReport({
+    if (product && url) {
+      return queueUnappliedMismatch(res, {
         reportId,
-        payload: {
+        baseReport: {
           productId: product._id,
           sku: product.sku || "",
           brand: product.brand || "",
           title: product.title || "",
-          competitorUrl: url || "",
+          competitorUrl: url,
           note: note || "",
           ...mismatchReporterFields(req.user),
           isPublished: product.isPublished === true,
-          status: "failed",
-          errorMessage: error.message || "Mismatch report failed",
         },
+        reason: error.message || "Mismatch report failed",
       });
     }
     res.status(500).json({
@@ -2577,6 +2596,7 @@ module.exports = {
   pullProductEnrichment,
   publishProduct,
   reportProductMismatch,
+  queuedMismatchMessage,
   rejectProductEnrichment,
   loadBatchIndex,
   loadBalmainBatchIndex,

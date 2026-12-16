@@ -225,37 +225,55 @@ function tataListingIdFromUrl(url) {
 }
 
 /**
- * www.tatacliq.com PDPs are a Cloudflare shell with no product HTML.
- * The public productDetails API returns the same payload the HTML
- * scraper already maps (galleryImagesList, details, title).
+ * Regular Tata PDPs live in the mpl catalog. Luxury PDPs (luxury.tatacliq.com)
+ * are a separate lux catalog — mpl returns "Product not Available" for them.
+ * Try the host's catalog first, then the other.
+ */
+function tataCatalogCodes(url) {
+  let host = "";
+  try {
+    host = new URL(String(url || "")).hostname.toLowerCase();
+  } catch {
+    host = "";
+  }
+  if (host.includes("luxury.tatacliq")) return ["lux", "mpl"];
+  return ["mpl", "lux"];
+}
+
+/**
+ * www.tatacliq.com HTML PDPs are often a Cloudflare shell with no product data.
+ * The public productDetails API returns the same payload the HTML scraper maps.
  */
 async function fetchTataCliqProductDetails(url, options = {}) {
   const id = tataListingIdFromUrl(url);
   if (!id) return null;
-  const api = `https://www.tatacliq.com/marketplacewebservices/v2/mpl/products/productDetails/${id}?isPwa=true&isMDE=true`;
-  let res;
-  try {
-    res = await fetchText(api, {
-      timeoutMs: options.timeoutMs || 30000,
-      retries: 1,
-      headers: {
-        Accept: "application/json,text/plain,*/*",
-        Referer: "https://www.tatacliq.com/",
-      },
-    });
-  } catch {
-    return null;
+  for (const code of tataCatalogCodes(url)) {
+    const api = `https://www.tatacliq.com/marketplacewebservices/v2/${code}/products/productDetails/${id}?isPwa=true&isMDE=true`;
+    let res;
+    try {
+      res = await fetchText(api, {
+        timeoutMs: options.timeoutMs || 30000,
+        retries: 1,
+        headers: {
+          Accept: "application/json,text/plain,*/*",
+          Referer: "https://www.tatacliq.com/",
+        },
+      });
+    } catch {
+      continue;
+    }
+    if (!res.ok || !res.text || res.text[0] !== "{") continue;
+    let data;
+    try {
+      data = JSON.parse(res.text);
+    } catch {
+      continue;
+    }
+    if (!data || data.status === "Failure" || data.error) continue;
+    if (!descriptionDataIsProduct(data)) continue;
+    return data;
   }
-  if (!res.ok || !res.text || res.text[0] !== "{") return null;
-  let data;
-  try {
-    data = JSON.parse(res.text);
-  } catch {
-    return null;
-  }
-  if (!data || data.status === "Failure" || data.error) return null;
-  if (!descriptionDataIsProduct(data)) return null;
-  return data;
+  return null;
 }
 
 function looksLikeTataCliqPdp(html) {
@@ -593,19 +611,23 @@ async function enrichFromTataCliq(sku, options = {}) {
   }
 
   let html = "";
-  let sourceUrl = url;
+  let sourceUrl = normalizeTataCliqUrl(url) || url;
   let data = null;
-  try {
-    const page = await fetchTataCliqHtml(url, options);
-    html = page.html;
-    sourceUrl = page.sourceUrl || url;
-    data = extractProductDescriptionData(html);
-  } catch (err) {
-    if (err.code !== "not_found" && err.code !== "fetch_failed") throw err;
+  // Luxury and www PDPs are often an empty HTML shell. The details API has
+  // the product; only fall back to HTML when that API has no listing.
+  if (tataListingIdFromUrl(url)) {
+    data = await fetchTataCliqProductDetails(url, options);
   }
-  const fromHtml = descriptionDataIsProduct(data);
-  if (!fromHtml) {
-    data = await fetchTataCliqProductDetails(sourceUrl || url, options);
+  const fromApi = descriptionDataIsProduct(data);
+  if (!fromApi) {
+    try {
+      const page = await fetchTataCliqHtml(url, options);
+      html = page.html;
+      sourceUrl = page.sourceUrl || sourceUrl;
+      data = extractProductDescriptionData(html);
+    } catch (err) {
+      if (err.code !== "not_found" && err.code !== "fetch_failed") throw err;
+    }
   }
   if (!descriptionDataIsProduct(data)) {
     return {
@@ -623,7 +645,7 @@ async function enrichFromTataCliq(sku, options = {}) {
     ...options,
     productDescriptionData: data,
   });
-  product.fetchMode = fromHtml ? "live" : "api";
+  product.fetchMode = fromApi ? "api" : "live";
 
   const compact = product.sku;
   const hay = `${product.officialSku} ${product.title} ${html}`
@@ -648,6 +670,7 @@ module.exports = {
   SOURCE_ID,
   normalizeTataCliqUrl,
   tataListingIdFromUrl,
+  tataCatalogCodes,
   descriptionDataIsProduct,
   looksLikeTataCliqPdp,
   extractProductDescriptionData,
