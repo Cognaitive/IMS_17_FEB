@@ -133,6 +133,11 @@ function pickImageUrl(galleryImages) {
     "luxuryZoom",
     "luxuryProduct",
     "luxurySearchPage",
+    "superZoom",
+    "zoom",
+    "mobilePdpView",
+    "product",
+    "searchPage",
   ];
   for (const key of prefer) {
     const hit = galleryImages.find((g) => g && g.key === key && g.value);
@@ -172,13 +177,15 @@ function extractGalleryImages(data, html) {
     for (const u of arr) push(u);
   }
 
-  // Upgrade any remaining small sizes to SuperZoom path when possible
-  return urls.map((u) =>
-    u.replace(/\/\d+Wx\d+H\//i, "/1316Wx1468H/").replace(
-      /_\d+Wx\d+H_/i,
-      "_1316Wx1468H_"
-    )
-  );
+  // Luxury pages store zoom assets at 1316×1468. Regular Tata Cliq already
+  // publishes a superZoom (often 1348×2000); rewriting that path 404s.
+  return urls.map((u) => {
+    const size = String(u).match(/(\d+)Wx(\d+)H/i);
+    if (size && (Number(size[1]) >= 1000 || Number(size[2]) >= 1000)) return u;
+    return u
+      .replace(/\/\d+Wx\d+H\//i, "/1316Wx1468H/")
+      .replace(/_\d+Wx\d+H_/i, "_1316Wx1468H_");
+  });
 }
 
 function priceFromObject(obj) {
@@ -197,6 +204,58 @@ function priceFromObject(obj) {
     (amount != null ? `${currency} ${amount}` : "");
   if (amount == null && !label) return null;
   return { amount, currency, label };
+}
+
+function descriptionDataIsProduct(data) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  return Boolean(
+    data.productName ||
+      data.productTitle ||
+      data.productListingId ||
+      (Array.isArray(data.galleryImagesList) && data.galleryImagesList.length)
+  );
+}
+
+function tataListingIdFromUrl(url) {
+  const raw = String(url || "");
+  const m =
+    raw.match(/\/p-(mp\d+)/i) ||
+    raw.match(/(?:^|[^a-z0-9])(mp\d{6,})(?:[^a-z0-9]|$)/i);
+  return m ? m[1].toLowerCase() : "";
+}
+
+/**
+ * www.tatacliq.com PDPs are a Cloudflare shell with no product HTML.
+ * The public productDetails API returns the same payload the HTML
+ * scraper already maps (galleryImagesList, details, title).
+ */
+async function fetchTataCliqProductDetails(url, options = {}) {
+  const id = tataListingIdFromUrl(url);
+  if (!id) return null;
+  const api = `https://www.tatacliq.com/marketplacewebservices/v2/mpl/products/productDetails/${id}?isPwa=true&isMDE=true`;
+  let res;
+  try {
+    res = await fetchText(api, {
+      timeoutMs: options.timeoutMs || 30000,
+      retries: 1,
+      headers: {
+        Accept: "application/json,text/plain,*/*",
+        Referer: "https://www.tatacliq.com/",
+      },
+    });
+  } catch {
+    return null;
+  }
+  if (!res.ok || !res.text || res.text[0] !== "{") return null;
+  let data;
+  try {
+    data = JSON.parse(res.text);
+  } catch {
+    return null;
+  }
+  if (!data || data.status === "Failure" || data.error) return null;
+  if (!descriptionDataIsProduct(data)) return null;
+  return data;
 }
 
 function looksLikeTataCliqPdp(html) {
@@ -351,7 +410,8 @@ function mapTataCliqProduct(html, skuInput, sourceUrl, options = {}) {
     .toUpperCase()
     .replace(/[.\-\s]/g, "");
   const brandFallback = options.brandHint || "Balmain";
-  const data = extractProductDescriptionData(html);
+  const data =
+    options.productDescriptionData || extractProductDescriptionData(html);
   const ld = extractJsonLdProducts(html)[0] || null;
   const detailMap = {
     ...classificationsToMap(data && data.classifications),
@@ -532,9 +592,38 @@ async function enrichFromTataCliq(sku, options = {}) {
     };
   }
 
-  const { html, sourceUrl } = await fetchTataCliqHtml(url, options);
-  const product = mapTataCliqProduct(html, sku, sourceUrl, options);
-  product.fetchMode = "live";
+  let html = "";
+  let sourceUrl = url;
+  let data = null;
+  try {
+    const page = await fetchTataCliqHtml(url, options);
+    html = page.html;
+    sourceUrl = page.sourceUrl || url;
+    data = extractProductDescriptionData(html);
+  } catch (err) {
+    if (err.code !== "not_found" && err.code !== "fetch_failed") throw err;
+  }
+  const fromHtml = descriptionDataIsProduct(data);
+  if (!fromHtml) {
+    data = await fetchTataCliqProductDetails(sourceUrl || url, options);
+  }
+  if (!descriptionDataIsProduct(data)) {
+    return {
+      status: "not_found",
+      sku: compactKey,
+      brand: brandHint,
+      source: SOURCE_ID,
+      reason: "tatacliq: PDP had no product data",
+      sourceUrl: sourceUrl || url,
+      scrapedAt: new Date().toISOString(),
+    };
+  }
+
+  const product = mapTataCliqProduct(html, sku, sourceUrl, {
+    ...options,
+    productDescriptionData: data,
+  });
+  product.fetchMode = fromHtml ? "live" : "api";
 
   const compact = product.sku;
   const hay = `${product.officialSku} ${product.title} ${html}`
@@ -558,6 +647,8 @@ module.exports = {
   TATA_ORIGIN,
   SOURCE_ID,
   normalizeTataCliqUrl,
+  tataListingIdFromUrl,
+  descriptionDataIsProduct,
   looksLikeTataCliqPdp,
   extractProductDescriptionData,
   mapTataCliqProduct,
