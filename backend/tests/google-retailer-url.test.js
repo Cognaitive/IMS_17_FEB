@@ -2,6 +2,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const {
   unwrapRetailerUrl,
+  resolveRetailerUrl,
   detectRetailerFromUrl,
 } = require("../scripts/enrichment/lib/competitorUrlEnrich");
 const { mapTataCliqProduct } = require("../scripts/enrichment/lib/tatacliq");
@@ -39,6 +40,87 @@ describe("google wrapped retailer urls", () => {
     assert.equal(unwrapRetailerUrl(myntra), myntra);
     assert.equal(detectRetailerFromUrl(myntra), "myntra");
     assert.equal(detectRetailerFromUrl("https://example.com/pdp"), null);
+  });
+
+  it("peels aclk and googleadservices adurl without a request", () => {
+    const pdp =
+      "https://www.myntra.com/watches/citizen/citizen-men-watch/1071198/buy";
+    const aclk = `https://www.google.com/aclk?sa=L&ai=x&adurl=${encodeURIComponent(pdp)}`;
+    const ads = `https://www.googleadservices.com/pagead/aclk?sa=L&adurl=${encodeURIComponent(pdp)}`;
+    assert.equal(unwrapRetailerUrl(aclk), pdp);
+    assert.equal(unwrapRetailerUrl(ads), pdp);
+    assert.equal(detectRetailerFromUrl(aclk), "myntra");
+  });
+});
+
+function scriptedFetch(routes) {
+  const calls = [];
+  return {
+    calls,
+    async fetchImpl(url, init) {
+      const method = init.method;
+      calls.push({ url, method });
+      const route = routes.find(
+        (item) =>
+          !item.used &&
+          item.method === method &&
+          String(url).includes(item.urlIncludes)
+      );
+      if (!route) return { status: 200, location: "", headers: { get: () => "" } };
+      route.used = true;
+      const location = route.location || "";
+      return {
+        status: route.status,
+        location,
+        headers: {
+          get(name) {
+            return String(name).toLowerCase() === "location" ? location : "";
+          },
+        },
+        body: { cancel: async () => {} },
+      };
+    },
+  };
+}
+
+describe("google click redirects", () => {
+  it("follows share.google when HEAD stops and GET returns the Tata PDP", async () => {
+    const share = "https://share.google/3h59hGx6eMBwdNUXo";
+    const mid = "https://www.google.com/share.google?q=3h59hGx6eMBwdNUXo";
+    const pdp =
+      "https://luxury.tatacliq.com/alba-active-men-40-95-mm/p-mp000000026703539";
+    const script = scriptedFetch([
+      { method: "HEAD", urlIncludes: "share.google/3h59", status: 302, location: mid },
+      { method: "HEAD", urlIncludes: "google.com/share.google", status: 200, location: "" },
+      { method: "GET", urlIncludes: "google.com/share.google", status: 301, location: pdp },
+    ]);
+    const resolved = await resolveRetailerUrl(share, { fetchImpl: script.fetchImpl });
+    assert.equal(resolved, pdp);
+    assert.equal(detectRetailerFromUrl(resolved), "tatacliq");
+    assert.deepEqual(
+      script.calls.map((call) => call.method),
+      ["HEAD", "HEAD", "GET"]
+    );
+  });
+
+  it("follows an aclk click that has no adurl", async () => {
+    const aclk = "https://www.google.com/aclk?sa=L&ai=abc";
+    const pdp = "https://www.myntra.com/watches/alba/at3k01x1/buy";
+    const script = scriptedFetch([
+      { method: "HEAD", urlIncludes: "/aclk", status: 302, location: pdp },
+    ]);
+    const resolved = await resolveRetailerUrl(aclk, { fetchImpl: script.fetchImpl });
+    assert.equal(resolved, pdp);
+    assert.equal(detectRetailerFromUrl(resolved), "myntra");
+    assert.equal(script.calls.length, 1);
+  });
+
+  it("does not request a direct retailer URL", async () => {
+    const pdp = "https://www.ethoswatches.com/product/longines-l123";
+    const script = scriptedFetch([]);
+    const resolved = await resolveRetailerUrl(pdp, { fetchImpl: script.fetchImpl });
+    assert.equal(resolved, pdp);
+    assert.equal(script.calls.length, 0);
   });
 });
 
