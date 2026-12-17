@@ -1,6 +1,10 @@
 const ActivityLog = require("../models/ActivityLog");
 const { Product } = require("../models/Product");
-const { inventoryDecreaseFromLog, summarizeInventoryDecreases } = require("../utils/inventorySales");
+const {
+  MIN_PRICE_RUPEES,
+  inventoryDecreaseFromLog,
+  summarizeInventoryDecreases,
+} = require("../utils/inventorySales");
 
 // @desc    Daily inventory decreases from the activity log (IST), first log day through today
 // @route   GET /api/owner/inventory-sales
@@ -32,26 +36,36 @@ exports.getInventorySales = async (req, res) => {
       ],
     })
       .select(
-        "createdAt productId changes.inventory changes.price metadata.previousInventory metadata.newInventory metadata.price metadata.blocked"
+        "createdAt productId sku brand changes.inventory changes.price metadata.previousInventory metadata.newInventory metadata.price metadata.blocked"
       )
       .lean();
 
-    const needPrice = new Set();
+    const needProduct = new Set();
     for (const doc of docs) {
       const drop = inventoryDecreaseFromLog(doc);
-      if (drop && drop.logPrice === null && drop.productId) needPrice.add(String(drop.productId));
+      if (!drop?.productId) continue;
+      // Price for valuation when the log has none, and price/oldPrice when the
+      // old figure could be a rupee price typed into inventory.
+      if (drop.logPrice === null || drop.oldInv >= MIN_PRICE_RUPEES) {
+        needProduct.add(String(drop.productId));
+      }
     }
 
-    const products = needPrice.size
-      ? await Product.find({ _id: { $in: [...needPrice] } })
-          .select("price")
+    const products = needProduct.size
+      ? await Product.find({ _id: { $in: [...needProduct] } })
+          .select("price oldPrice sku brand")
           .lean()
       : [];
-    const priceById = new Map(products.map((p) => [String(p._id), p.price]));
+    const productById = new Map(
+      products.map((p) => [
+        String(p._id),
+        { price: p.price, oldPrice: p.oldPrice, sku: p.sku, brand: p.brand },
+      ])
+    );
 
     const summary = summarizeInventoryDecreases({
       docs,
-      priceById,
+      productById,
       firstLogAt: bounds?.first || null,
       now: new Date(),
     });

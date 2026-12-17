@@ -141,5 +141,81 @@ describe("inventory sales from the activity log", () => {
     const sales = await request(app).get("/api/owner/inventory-sales").set(authHeader(owner));
     assert.equal(sales.body.data.totals.units, 1);
     assert.equal(sales.body.data.totals.value, 10000);
+    assert.equal(sales.body.data.priceEnteredAsInventory.events, 0);
+  });
+
+  it("does not count a price typed into inventory as a sale", async () => {
+    const cheap = await Product.create({
+      brand: "Logues",
+      sku: "652nl-03",
+      title: "Logues",
+      price: 795,
+      oldPrice: 795,
+      inventory: 1,
+    });
+    const { y, m, d } = istParts(new Date());
+    const today = istMidnight(y, m, d);
+    const tKey = istDateKey(today);
+
+    await log({
+      createdAt: today,
+      changes: { inventory: { old: 10000, new: 2 } },
+    });
+    await log({
+      createdAt: new Date(today.getTime() + 60 * 1000),
+      changes: { inventory: { old: 13995, new: 10000 } },
+    });
+    await log({
+      createdAt: new Date(today.getTime() + 120 * 1000),
+      changes: { inventory: { old: 130995, new: 1 } },
+    });
+    await log({
+      createdAt: new Date(today.getTime() + 180 * 1000),
+      sku: cheap.sku,
+      brand: cheap.brand,
+      productId: cheap._id,
+      changes: { inventory: { old: 795, new: 1 } },
+    });
+    // 1-unit drop off a price-sized figure, a modest correction, and a non-price drop of 20.
+    await log({
+      createdAt: new Date(today.getTime() + 240 * 1000),
+      changes: { inventory: { old: 10000, new: 9999 } },
+    });
+    await log({
+      createdAt: new Date(today.getTime() + 300 * 1000),
+      changes: { inventory: { old: 8, new: 5 } },
+    });
+    await log({
+      createdAt: new Date(today.getTime() + 360 * 1000),
+      changes: { inventory: { old: 50, new: 30 } },
+    });
+
+    const res = await request(app).get("/api/owner/inventory-sales").set(authHeader(owner));
+    assert.equal(res.status, 200);
+    const data = res.body.data;
+    assert.equal(data.totals.units, 1 + 3 + 20);
+    assert.equal(data.totals.events, 3);
+    assert.equal(data.totals.value, 240000);
+    assert.equal(data.priceEnteredAsInventory.events, 4);
+    assert.equal(
+      data.priceEnteredAsInventory.units,
+      10000 - 2 + (13995 - 10000) + (130995 - 1) + (795 - 1)
+    );
+
+    const rows = data.priceEnteredAsInventory.rows;
+    assert.equal(rows.length, 4);
+    const byOld = Object.fromEntries(rows.map((row) => [row.oldInventory, row]));
+    assert.equal(byOld[10000].sku, "T-100");
+    assert.equal(byOld[10000].newValue, 2);
+    assert.equal(byOld[10000].date, tKey);
+    assert.equal(byOld[13995].newValue, 10000);
+    assert.equal(byOld[130995].newValue, 1);
+    assert.equal(byOld[795].sku, "652nl-03");
+    assert.equal(byOld[795].newValue, 1);
+    assert.equal(rows.some((row) => row.newValue === 9999), false);
+
+    const tRow = data.days.find((row) => row.date === tKey);
+    assert.equal(tRow.units, 24);
+    assert.equal(tRow.events, 3);
   });
 });
