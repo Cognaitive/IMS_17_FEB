@@ -1577,6 +1577,32 @@ const saleOutcomeMessage = ({
   return parts.join(" · ");
 };
 
+/** Record a Mark USN sold inventory drop. Product edits already log old/new; this path did not. */
+const logUsnInventoryDrop = (user, product, result) => {
+  const dropped = Number(result?.inventoryDecremented) || 0;
+  if (dropped <= 0 || !user?.id || !product?._id) return;
+  const next = Number(result.inventory);
+  if (!Number.isFinite(next)) return;
+  logActivity({
+    actionType: "UPDATE",
+    brand: product.brand || "",
+    sku: product.sku || "",
+    productId: product._id,
+    adminId: user.id,
+    adminName: user.name || "Unknown",
+    adminEmail: user.email || "",
+    metadata: {
+      source: "usn_sale",
+      soldUsns: result.soldNew || [],
+      price: product.price,
+      inventoryDecremented: dropped,
+    },
+    changes: {
+      inventory: { old: next + dropped, new: next },
+    },
+  });
+};
+
 // @desc    Mark USNs sold for a product (walk-in / IMS, no order)
 // @route   POST /api/products/:id/usn-sales
 // @access  Private (IMS)
@@ -1625,6 +1651,8 @@ const markProductUsnsSold = async (req, res) => {
       note: req.body?.note,
       soldAt,
     });
+
+    logUsnInventoryDrop(req.user, product, result);
 
     const message = saleOutcomeMessage({
       soldNew: result.soldNew,
@@ -1812,6 +1840,7 @@ const markUsnsSoldBySku = async (req, res) => {
           title: product.title || "",
         });
       }
+      logUsnInventoryDrop(req.user, product, result);
       if ((result.soldNew || []).length || (result.alreadySold || []).length) {
         results.push({
           productId: product._id,
