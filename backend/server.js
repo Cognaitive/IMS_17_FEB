@@ -97,6 +97,7 @@ app.use("/api/blogs", require("./routes/blogRoutes"));
 app.use("/api/analytics", require("./routes/analyticsRoutes"));
 app.use("/api/notifications", require("./routes/notificationRoutes"));
 app.use("/api/mismatch-reports", require("./routes/mismatchReportRoutes"));
+app.use("/api/internal", require("./routes/internalJobRoutes"));
 
 // Dynamic XML Sitemap for Search Engine Crawlers
 const sitemapController = require("./controllers/sitemapController");
@@ -121,6 +122,9 @@ async function startServer() {
     console.log(`✅ Server running on port ${PORT}`);
     console.log(`📍 Health check: http://localhost:${PORT}/api/health`);
     console.log(`🌐 Frontend URL: ${process.env.FRONTEND_URL || "http://localhost:5173"}`);
+
+    const { startMismatchQueueSchedule } = require("./jobs/mismatchQueue");
+    startMismatchQueueSchedule();
 
     // One-time bootstrap (non-blocking):
     // If stats doc is default zeros but products exist, recompute in background.

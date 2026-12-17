@@ -49,6 +49,9 @@ const mismatchReportSchema = new mongoose.Schema(
     proposal: { type: mongoose.Schema.Types.Mixed, default: null },
     beforeAfter: { type: mongoose.Schema.Types.Mixed, default: null },
     errorMessage: { type: String, trim: true, default: "" },
+    // Set when the daily job has attempted this row. Failures stay pending
+    // with errorMessage; the stamp stops the next run from applying them again.
+    autoAttemptedAt: { type: Date, default: null },
     appliedAt: { type: Date, default: null },
     appliedById: {
       type: mongoose.Schema.Types.ObjectId,
@@ -61,6 +64,7 @@ const mismatchReportSchema = new mongoose.Schema(
 );
 
 mismatchReportSchema.index({ status: 1, createdAt: -1 });
+mismatchReportSchema.index({ status: 1, autoAttemptedAt: 1, createdAt: -1 });
 mismatchReportSchema.index({ createdAt: -1 });
 mismatchReportSchema.index({ kind: 1, status: 1, sku: 1, usn: 1 });
 
