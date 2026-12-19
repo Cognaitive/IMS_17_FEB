@@ -24,6 +24,16 @@ function compactSku(raw) {
     .replace(/[.\-\s]/g, "");
 }
 
+/** Staff pastes often include a label plus the URL on the same line. */
+function extractHttpUrl(raw) {
+  const text = String(raw || "")
+    .trim()
+    .replace(/&amp;/gi, "&");
+  const match = text.match(/https?:\/\/[^\s<>"'\\]+/i);
+  if (!match) return text;
+  return match[0].replace(/[),.;]+$/g, "");
+}
+
 const REDIRECT_HOPS = 5;
 const REDIRECT_TIMEOUT_MS = 5000;
 const REDIRECT_UA =
@@ -113,9 +123,7 @@ function isGoogleClickUrl(parsed) {
  * retailer detection. Non-Google URLs are returned unchanged.
  */
 function unwrapRetailerUrl(raw) {
-  let current = String(raw || "")
-    .trim()
-    .replace(/&amp;/gi, "&");
+  let current = extractHttpUrl(raw);
   for (let hop = 0; hop < 4; hop++) {
     let parsed;
     try {
@@ -323,6 +331,7 @@ async function enrichFromCompetitorUrl(sku, url, options = {}) {
 module.exports = {
   SUPPORTED,
   compactSku,
+  extractHttpUrl,
   unwrapRetailerUrl,
   resolveRetailerUrl,
   detectRetailerFromUrl,

@@ -32,6 +32,9 @@ const {
   resolveRetailerUrl,
   SUPPORTED: COMPETITOR_URL_SUPPORTED,
 } = require("../scripts/enrichment/lib/competitorUrlEnrich");
+const {
+  enrichFromWebSearch,
+} = require("../scripts/enrichment/lib/webSearchFallback");
 const MismatchReport = require("../models/MismatchReport");
 const balmain = require("../scripts/enrichment/brands/balmain");
 const titan = require("../scripts/enrichment/brands/titan");
@@ -1559,6 +1562,22 @@ async function pullBrandEnrichment(req, res, {
 
     const resolved = await resolveRecord(product.sku, { liveScrape });
     if (!resolved.record) {
+      try {
+        const searched = await enrichFromWebSearch(product.sku, {
+          brandHint: product.brand || "",
+        });
+        if (searched && searched.status === "ok") {
+          resolved.record = searched;
+          resolved.source = searched.source || "websearch";
+        }
+      } catch (searchErr) {
+        console.warn(
+          `Get details web search miss for ${product.sku}:`,
+          searchErr.message || searchErr
+        );
+      }
+    }
+    if (!resolved.record) {
       const rawReason =
         resolved.reason || "No enrichment data found for this SKU";
       const aborted =
@@ -2297,22 +2316,35 @@ const reportProductMismatch = async (req, res) => {
 
     const resolvedUrl = await resolveRetailerUrl(url);
     const retailer = detectRetailerFromUrl(resolvedUrl);
-    if (!retailer) {
-      return queueUnappliedMismatch(res, {
-        reportId,
-        baseReport,
-        reason: `Unsupported retailer URL. Paste a PDP from ${COMPETITOR_URL_SUPPORTED}.`,
+    let scraped = null;
+    if (retailer) {
+      scraped = await enrichFromCompetitorUrl(product.sku, resolvedUrl, {
+        brandHint: product.brand || "Watch",
       });
     }
 
-    const scraped = await enrichFromCompetitorUrl(product.sku, resolvedUrl, {
-      brandHint: product.brand || "Watch",
-    });
     if (!scraped || scraped.status !== "ok") {
-      const message =
-        scraped?.reason ||
-        scraped?.status ||
-        "Could not pull details from that competitor URL";
+      try {
+        const searched = await enrichFromWebSearch(product.sku, {
+          brandHint: product.brand || "Watch",
+        });
+        if (searched && searched.status === "ok") {
+          scraped = searched;
+        }
+      } catch (searchErr) {
+        console.warn(
+          `Mismatch web search miss for ${product.sku}:`,
+          searchErr.message || searchErr
+        );
+      }
+    }
+
+    if (!scraped || scraped.status !== "ok") {
+      const message = !retailer
+        ? `Unsupported retailer URL. Paste a PDP from ${COMPETITOR_URL_SUPPORTED}.`
+        : scraped?.reason ||
+          scraped?.status ||
+          "Could not pull details from that competitor URL";
       return queueUnappliedMismatch(res, {
         reportId,
         baseReport,
