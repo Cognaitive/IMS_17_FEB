@@ -20,6 +20,7 @@ const {
   scrapedToIncoming,
   buildMergePreview,
   collectImageUrls,
+  firstGalleryUrl,
 } = require("../scripts/enrichment/lib/merge");
 const { normalizeGender } = require("../scripts/enrichment/lib/gender");
 const {
@@ -2099,6 +2100,11 @@ function buildMismatchPatch(incoming) {
     if (urls.length) {
       patch.images = urls;
       fill.push("images");
+      const preview = firstGalleryUrl(urls);
+      if (preview) {
+        patch.seoImage = preview;
+        fill.push("seoImage");
+      }
     }
   }
   if (incoming.title && String(incoming.title).trim()) {
@@ -2621,4 +2627,5 @@ module.exports = {
   loadCitizenBatchIndex,
   detectEnrichmentBrand,
   ENRICHABLE_BRANDS,
+  buildMismatchPatch,
 };

@@ -62,6 +62,7 @@ const MERGE_POLICY = {
     "Numeric empty = null, undefined, or NaN (0 is considered SET and is kept).",
     "Images: fill only when existing has no usable images; otherwise skip entire gallery.",
     "Broken/unreachable image URLs (403/404/HTML) are treated as empty when existingUsableUrls is provided.",
+    "When the gallery is filled or replaced, seoImage is set to the new first image so listing previews follow.",
     "New SKUs (no existing product): all incoming fields apply (create path).",
     "forceOverwrite=true: apply all non-empty incoming fields (destructive).",
     "Scrape / Scan / Pull alone never sets isPublished (scrape ≠ approve).",
@@ -113,6 +114,25 @@ function collectImageUrls(product) {
 
 function hasImages(product) {
   return collectImageUrls(product).length > 0;
+}
+
+/** First usable gallery URL — listing / SEO preview. */
+function firstGalleryUrl(images) {
+  if (!Array.isArray(images)) return "";
+  for (const img of images) {
+    if (typeof img === "string" && img.trim()) return img.trim();
+  }
+  return "";
+}
+
+/** Point seoImage at the gallery primary whenever images are written. */
+function applyGalleryPreview(patch, merged, fill, images) {
+  const preview = firstGalleryUrl(images);
+  if (!preview || !patch) return "";
+  patch.seoImage = preview;
+  if (merged && typeof merged === "object") merged.seoImage = preview;
+  if (Array.isArray(fill) && !fill.includes("seoImage")) fill.push("seoImage");
+  return preview;
 }
 
 /**
@@ -286,6 +306,7 @@ function mergeProductFields(existing, incoming, options = {}) {
       fill.push("images");
       patch.images = imgDecision.value;
       merged.images = imgDecision.value;
+      applyGalleryPreview(patch, merged, fill, imgDecision.value);
     } else {
       omit.push("images");
     }
@@ -333,6 +354,7 @@ function mergeProductFields(existing, incoming, options = {}) {
       fill.push("images");
       patch.images = imgDecision.value;
       merged.images = imgDecision.value;
+      applyGalleryPreview(patch, merged, fill, imgDecision.value);
     } else if (imgDecision.action === "skip") {
       skip.push("images");
     } else {
@@ -450,6 +472,8 @@ module.exports = {
   isEmptyNumeric,
   collectImageUrls,
   hasImages,
+  firstGalleryUrl,
+  applyGalleryPreview,
   decideField,
   decideImages,
   mergeProductFields,

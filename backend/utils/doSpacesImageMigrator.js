@@ -362,10 +362,26 @@ function migrateUrlsToDoSpacesInBackground(productId, images) {
           return;
         }
         if (JSON.stringify(migrated) !== JSON.stringify(snapshot)) {
-          await Product.updateOne(
-            { _id: productId },
-            { $set: { images: migrated } }
-          );
+          const current = await Product.findById(productId)
+            .select("seoImage")
+            .lean();
+          const $set = { images: migrated };
+          const preview =
+            typeof migrated[0] === "string" ? migrated[0].trim() : "";
+          const seo =
+            current && typeof current.seoImage === "string"
+              ? current.seoImage.trim()
+              : "";
+          const previousFirst =
+            typeof snapshot[0] === "string" ? snapshot[0].trim() : "";
+          // Keep listing/SEO preview on the gallery primary after Spaces rewrite.
+          if (
+            preview &&
+            (!seo || seo === previousFirst || !migrated.includes(seo))
+          ) {
+            $set.seoImage = preview;
+          }
+          await Product.updateOne({ _id: productId }, { $set });
           console.log(
             `✅ Background DO Spaces migration completed for product ${productId}`
           );
