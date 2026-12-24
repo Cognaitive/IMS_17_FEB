@@ -33,6 +33,10 @@ const {
   SOURCE_ID: MYNTRA,
   REF_URLS: MYNTRA_REF_URLS,
 } = require("./myntra");
+const { enrichFromAmazon, SOURCE_ID: AMAZON } = require("./amazon");
+const { enrichFromWatchbrand, SOURCE_ID: WATCHBRAND } = require("./watchbrand");
+const { enrichFromFlipkart, SOURCE_ID: FLIPKART } = require("./flipkart");
+const { enrichFromShopifyDealers, SOURCE_ID: SHOPIFYDEALERS } = require("./shopifyDealers");
 const { auditProductImages } = require("./retailerImageHygiene");
 
 /** Known Tata Cliq Luxury PDPs for recent miss recoveries (compact SKU → URL). */
@@ -134,6 +138,23 @@ const PRESETS = {
    */
   armani: ["tatacliq", "helios", "justintime", "myntra", "ethos"],
   tatacliq_ethos: ["tatacliq", "helios", "justintime", "myntra", "ethos"],
+  /**
+   * Extra catalog brands (DW, Boss, Movado, …): same India chain that
+   * passed the extra-brand Get details stress test. Core-brand presets stay unchanged.
+   */
+  extra_local: [
+    "tgtluxe",
+    "shopifydealers",
+    "justintime",
+    "watchbrand",
+    "flipkart",
+    "amazon",
+    "helios",
+    "myntra",
+    "collective",
+    "tatacliq",
+    "ethos",
+  ],
 };
 
 /** Official scrape outcomes that should trigger India retailer recovery. */
@@ -245,6 +266,10 @@ function buildSteps(sku, options = {}) {
   if (options.skipJustInTime) order = order.filter((s) => s !== "justintime");
   if (options.skipHelios) order = order.filter((s) => s !== "helios");
   if (options.skipMyntra) order = order.filter((s) => s !== "myntra");
+  if (options.skipAmazon) order = order.filter((s) => s !== "amazon");
+  if (options.skipWatchbrand) order = order.filter((s) => s !== "watchbrand");
+  if (options.skipFlipkart) order = order.filter((s) => s !== "flipkart");
+  if (options.skipShopifyDealers) order = order.filter((s) => s !== "shopifydealers");
 
   if (options.collectiveOnly) order = ["collective"];
   if (options.tataCliqOnly) order = ["tatacliq"];
@@ -253,6 +278,9 @@ function buildSteps(sku, options = {}) {
   if (options.justInTimeOnly || options.jitOnly) order = ["justintime"];
   if (options.heliosOnly) order = ["helios"];
   if (options.myntraOnly) order = ["myntra"];
+  if (options.amazonOnly) order = ["amazon"];
+  if (options.watchbrandOnly) order = ["watchbrand"];
+  if (options.flipkartOnly) order = ["flipkart"];
 
   const timeoutMs = options.timeoutMs;
   const steps = [];
@@ -369,6 +397,55 @@ function buildSteps(sku, options = {}) {
             },
             styleCandidates: options.styleCandidates || [],
             model: options.model || null,
+          }),
+      });
+    } else if (id === "amazon") {
+      steps.push({
+        id: AMAZON,
+        label: "Amazon.in",
+        run: () =>
+          enrichFromAmazon(compact, {
+            amazonUrl: options.amazonUrl || null,
+            amazonHtmlPath: options.amazonHtmlPath || null,
+            amazonRefUrls: options.amazonRefUrls || options.refAmazon || null,
+            fixtureDir: options.fixtureDir || null,
+            preferFixture: options.preferFixture || false,
+            brandHint,
+            timeoutMs,
+            resolveBySku: options.resolveAmazonBySku !== false,
+            delayMs: options.delayMs,
+          }),
+      });
+    } else if (id === "watchbrand") {
+      steps.push({
+        id: WATCHBRAND,
+        label: "WatchBrand.in",
+        run: () =>
+          enrichFromWatchbrand(compact, {
+            watchbrandUrl: options.watchbrandUrl || null,
+            brandHint,
+            timeoutMs,
+          }),
+      });
+    } else if (id === "flipkart") {
+      steps.push({
+        id: FLIPKART,
+        label: "Flipkart",
+        run: () =>
+          enrichFromFlipkart(compact, {
+            flipkartUrl: options.flipkartUrl || null,
+            brandHint,
+            timeoutMs,
+          }),
+      });
+    } else if (id === "shopifydealers") {
+      steps.push({
+        id: SHOPIFYDEALERS,
+        label: "India Shopify dealers",
+        run: () =>
+          enrichFromShopifyDealers(compact, {
+            brandHint,
+            timeoutMs,
           }),
       });
     }
@@ -527,5 +604,17 @@ module.exports = {
   resolveJustInTimeUrl,
   resolveHeliosUrl,
   resolveMyntraUrl,
-  SOURCE: { TATA, COLLECTIVE, TGT, ETHOS, JUSTINTIME, HELIOS, MYNTRA },
+  SOURCE: {
+    TATA,
+    COLLECTIVE,
+    TGT,
+    ETHOS,
+    JUSTINTIME,
+    HELIOS,
+    MYNTRA,
+    AMAZON,
+    WATCHBRAND,
+    FLIPKART,
+    SHOPIFYDEALERS,
+  },
 };

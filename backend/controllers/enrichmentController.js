@@ -56,6 +56,10 @@ const alba = require("../scripts/enrichment/brands/alba");
 const dkny = require("../scripts/enrichment/brands/dkny");
 const guess = require("../scripts/enrichment/brands/guess");
 const citizen = require("../scripts/enrichment/brands/citizen");
+const {
+  LOCAL_ENRICHMENT_BRANDS,
+  findLocalBrand,
+} = require("../scripts/enrichment/brands/localCatalog");
 
 const ENRICHMENT_ROOT = path.join(__dirname, "../scripts/enrichment");
 const ENRICHMENT_OUTPUT = path.join(ENRICHMENT_ROOT, "output");
@@ -1049,6 +1053,7 @@ const ENRICHABLE_BRANDS = [
   "DKNY",
   "Guess",
   "Citizen",
+  ...LOCAL_ENRICHMENT_BRANDS.map((brand) => brand.label),
 ];
 
 function detectEnrichmentBrand(brand) {
@@ -1072,6 +1077,8 @@ function detectEnrichmentBrand(brand) {
   if (isDknyBrand(brand)) return "dkny";
   if (isGuessBrand(brand)) return "guess";
   if (isCitizenBrand(brand)) return "citizen";
+  const localBrand = findLocalBrand(brand);
+  if (localBrand) return localBrand.id;
   return null;
 }
 
@@ -1951,6 +1958,64 @@ const ENRICH_HANDLERS = {
   citizen: pullCitizenEnrichment,
 };
 
+const localBatchCaches = new Map();
+
+function loadLocalBrandBatchById(brandId) {
+  const brandDef = LOCAL_ENRICHMENT_BRANDS.find((brand) => brand.id === brandId);
+  if (!brandDef) return new Map();
+  let cache = localBatchCaches.get(brandDef.id);
+  if (!cache) {
+    cache = { mtimeMs: 0, fingerprint: "", bySku: new Map() };
+    localBatchCaches.set(brandDef.id, cache);
+  }
+  const batchPath = path.join(
+    ENRICHMENT_OUTPUT,
+    `${brandDef.id}-batch/products.json`
+  );
+  return loadPrefixedBrandBatchIndex(
+    brandDef.id,
+    batchPath,
+    cache,
+    (raw) => {
+      try {
+        return brandDef.mod.normalizeSku(raw).compact;
+      } catch {
+        return String(raw || "")
+          .trim()
+          .toUpperCase()
+          .replace(/[.\-_\s]/g, "");
+      }
+    }
+  );
+}
+
+for (const brandDef of LOCAL_ENRICHMENT_BRANDS) {
+  ENRICH_HANDLERS[brandDef.id] = (req, res) =>
+    pullBrandEnrichment(req, res, {
+      brandLabel: brandDef.label,
+      enrichmentKey: brandDef.id,
+      isBrand: (brand) => findLocalBrand(brand)?.id === brandDef.id,
+      resolveRecord: (sku, opts = {}) =>
+        resolveSimpleBrandRecord(sku, {
+          ...opts,
+          loadBatch: () => loadLocalBrandBatchById(brandDef.id),
+          skuMatchKeys: brandDef.mod.skuMatchKeys,
+          keyFn: (raw) => {
+            try {
+              return brandDef.mod.normalizeSku(raw).compact;
+            } catch {
+              return String(raw || "")
+                .trim()
+                .toUpperCase()
+                .replace(/[.\-_\s]/g, "");
+            }
+          },
+          enrichSku: brandDef.mod.enrichSku,
+          missLabel: `${brandDef.id}-batch / ${brandDef.id}-*`,
+        }),
+    });
+}
+
 // @desc    Pull brand enrichment — detects Balmain / Titan / Timex / Tissot / Fossil / Casio / Seiko / Longines / Rado / Emporio Armani / Armani Exchange / Earnshaw / Alexandre Christie / Michael Kors
 // @route   POST /api/products/:id/enrich
 // @access  Private (IMS)
@@ -2657,6 +2722,7 @@ module.exports = {
   loadDknyBatchIndex,
   loadGuessBatchIndex,
   loadCitizenBatchIndex,
+  loadLocalBrandBatchById,
   detectEnrichmentBrand,
   ENRICHABLE_BRANDS,
   buildMismatchPatch,

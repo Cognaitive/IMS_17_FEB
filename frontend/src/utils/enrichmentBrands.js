@@ -20,6 +20,24 @@ export const ENRICHABLE_BRANDS = [
   'DKNY',
   'Guess',
   'Citizen',
+  'DW',
+  'Just Cavalli',
+  'Giordano',
+  'Romanson',
+  'GC',
+  'Boss',
+  'Calvin Klein',
+  'Swarovski',
+  'Britime',
+  'Bering',
+  'Diesel',
+  'Cerruti',
+  'Aston Martin',
+  'Tommy Hilfiger',
+  'Movado',
+  'Versus',
+  'Skagen',
+  'Obaku',
 ]
 
 export function getEnrichmentBrandKey(brand) {
@@ -63,6 +81,24 @@ export function getEnrichmentBrandKey(brand) {
   if (b === 'dkny') return 'dkny'
   if (b === 'guess') return 'guess'
   if (b === 'citizen') return 'citizen'
+  if (b === 'dw' || b === 'daniel wellington') return 'dw'
+  if (b === 'just cavalli' || b === 'just-cavalli') return 'just-cavalli'
+  if (b === 'giordano') return 'giordano'
+  if (b === 'romanson') return 'romanson'
+  if (b === 'gc' || b === 'guess collection') return 'gc'
+  if (b === 'boss' || b === 'hugo boss') return 'boss'
+  if (b === 'calvin klein' || b === 'calvin-klein' || b === 'ck') return 'calvin-klein'
+  if (b === 'swarovski') return 'swarovski'
+  if (b === 'britime') return 'britime'
+  if (b === 'bering') return 'bering'
+  if (b === 'diesel') return 'diesel'
+  if (b === 'cerruti' || b === 'cerruti 1881') return 'cerruti'
+  if (b === 'aston martin' || b === 'aston-martin') return 'aston-martin'
+  if (b === 'tommy hilfiger' || b === 'tommy-hilfiger') return 'tommy-hilfiger'
+  if (b === 'movado') return 'movado'
+  if (b === 'versus' || b === 'versus versace') return 'versus'
+  if (b === 'skagen') return 'skagen'
+  if (b === 'obaku') return 'obaku'
   return null
 }
 

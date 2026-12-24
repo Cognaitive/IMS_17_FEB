@@ -30,8 +30,12 @@ const {
   loadDknyBatchIndex,
   loadGuessBatchIndex,
   loadCitizenBatchIndex,
+  loadLocalBrandBatchById,
   ENRICHABLE_BRANDS,
 } = require("../controllers/enrichmentController");
+const {
+  LOCAL_ENRICHMENT_BRANDS,
+} = require("../scripts/enrichment/brands/localCatalog");
 
 const balmain = require("../scripts/enrichment/brands/balmain");
 const titan = require("../scripts/enrichment/brands/titan");
@@ -321,6 +325,12 @@ const BRAND_CONFIG = [
     mod: citizen,
     loadDone: loadCitizenBatchIndex,
   },
+  ...LOCAL_ENRICHMENT_BRANDS.map((brand) => ({
+    key: brand.id,
+    label: brand.label,
+    mod: brand.mod,
+    loadDone: () => loadLocalBrandBatchById(brand.id),
+  })),
 ];
 
 function getBrandConfig(brandKeyOrLabel) {
