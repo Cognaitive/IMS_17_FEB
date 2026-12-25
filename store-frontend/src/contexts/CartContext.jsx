@@ -147,15 +147,28 @@ export function CartProvider({ children }) {
     localStorage.removeItem(CART_KEY)
   }
 
-  const applyCoupon = async (code) => {
+  const applyCoupon = async (code, checkoutItems = null) => {
      try {
+      const overrideItems = Array.isArray(checkoutItems) && checkoutItems.length > 0
+        ? checkoutItems.map(item => ({
+            productId: item.productId || item._id,
+            quantity: item.quantity || item.qty || 1,
+            price: Number(item.price) || 0
+          }))
+        : null
+      const items = overrideItems
+        ? overrideItems.map(({ productId, quantity }) => ({ productId, quantity }))
+        : cartItems.map(item => ({
+            productId: item.productId || item._id,
+            quantity: item.qty || 1
+          }))
+      const orderAmount = overrideItems
+        ? (overrideItems.reduce((sum, item) => sum + item.price * item.quantity, 0) || 1)
+        : cartTotal
       const res = await axios.post(`${API_BASE}/api/store/validate-coupon`, { 
         code: String(code || '').trim(), 
-        orderAmount: cartTotal,
-        items: cartItems.map(item => ({
-          productId: item.productId || item._id,
-          quantity: item.qty || 1
-        }))
+        orderAmount,
+        items
       })
       if (res.data.success) {
         setAppliedCoupon(res.data.data)
@@ -172,8 +185,12 @@ export function CartProvider({ children }) {
   }
 
   const cartSignature = cartItems.map(item => `${item.productId || item.key}:${item.qty || 1}`).join('|')
+  const buyNowCheckoutOpen = Boolean(checkoutModalOpen && pendingCheckout?.isBuyNow)
+  const buyNowProductId = pendingCheckout?.product?._id || pendingCheckout?.product?.productId || ''
+  const buyNowProductPrice = Number(pendingCheckout?.product?.price) || 0
 
   useEffect(() => {
+    if (buyNowCheckoutOpen) return undefined
     if (!appliedCoupon?.code) return undefined
     if (cartItems.length === 0) {
       setAppliedCoupon(null)
@@ -186,7 +203,22 @@ export function CartProvider({ children }) {
     return () => { cancelled = true }
     // Re-price the coupon from the server whenever the cart lines change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cartSignature])
+  }, [cartSignature, buyNowCheckoutOpen])
+
+  useEffect(() => {
+    if (!buyNowCheckoutOpen || !buyNowProductId || !appliedCoupon?.code) return undefined
+    let cancelled = false
+    applyCoupon(appliedCoupon.code, [{
+      productId: buyNowProductId,
+      quantity: 1,
+      price: buyNowProductPrice
+    }]).then((result) => {
+      if (!cancelled && !result.success) setAppliedCoupon(null)
+    })
+    return () => { cancelled = true }
+    // Re-price any applied coupon against the Buy Now product, not the cart.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buyNowCheckoutOpen, buyNowProductId, buyNowProductPrice])
 
   // Auto-resume checkout intent once user logs in or registers successfully
   useEffect(() => {
@@ -225,13 +257,14 @@ export function CartProvider({ children }) {
     setCheckoutModalOpen(true)
   }
 
-  const handlePayment = async (isBuyNow = false, addressData = null, product = null) => {
+  const handlePayment = async (isBuyNow = false, addressData = null, product = null, couponCode = null) => {
     try {
       let items = [];
       if (isBuyNow === true) {
-        if (!product || !product._id) return;
+        const buyNowId = product?._id || product?.productId
+        if (!buyNowId) return;
         items = [{
-          productId: product._id,
+          productId: buyNowId,
           quantity: 1
         }];
       } else {
@@ -243,8 +276,9 @@ export function CartProvider({ children }) {
       }
 
       const payload = { items, shippingAddress: addressData };
-      if (!isBuyNow && appliedCoupon) {
-        payload.couponCode = appliedCoupon.code;
+      const appliedCode = couponCode || appliedCoupon?.code || null
+      if (appliedCode) {
+        payload.couponCode = appliedCode;
       }
 
       const token = localStorage.getItem("storeToken");
@@ -292,8 +326,8 @@ export function CartProvider({ children }) {
             } catch (_) { }
 
             const verifyPayload = { ...razorpayResponse, paymentMethod, paymentVpa };
-            if (!isBuyNow && appliedCoupon) {
-              verifyPayload.couponCode = appliedCoupon.code;
+            if (appliedCode) {
+              verifyPayload.couponCode = appliedCode;
             }
             const verifyRes = await axios.post(`${API_BASE}/api/store/verify-payment`, verifyPayload, config);
              if (verifyRes.data.success) {
@@ -306,8 +340,8 @@ export function CartProvider({ children }) {
                  items: isBuyNow ? [{ title: product.title, price: product.price, qty: 1 }] : cartItems,
                  shippingAddress: addressData,
                  subtotal: isBuyNow ? product.price : cartTotal,
-                 discount: isBuyNow ? 0 : discountAmount,
-                 couponCode: isBuyNow ? null : (appliedCoupon?.code || null),
+                 discount: appliedCode ? (Number(appliedCoupon?.discountAmount) || discountAmount) : 0,
+                 couponCode: appliedCode,
               });
             } else {
               setOrderErrorData({
@@ -356,8 +390,10 @@ export function CartProvider({ children }) {
   };
 
   const handleAddressConfirmed = (addressData) => {
+    const checkout = pendingCheckout
+    const couponCode = appliedCoupon?.code || null
     setCheckoutModalOpen(false)
-    setTimeout(() => handlePayment(pendingCheckout?.isBuyNow ?? false, addressData, pendingCheckout?.product), 350)
+    setTimeout(() => handlePayment(checkout?.isBuyNow ?? false, addressData, checkout?.product, couponCode), 350)
   }
 
   return (

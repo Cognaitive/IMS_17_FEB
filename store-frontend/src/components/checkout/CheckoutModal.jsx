@@ -184,17 +184,29 @@ export default function CheckoutModal({
   }
 
   // Map values dynamically: Buy Now vs standard Cart
+  const buyNowSubtotal = Number(product?.price) || 0
+  const buyNowDiscount = (isBuyNow && ctxAppliedCoupon)
+    ? Math.max(0, Number(ctxAppliedCoupon.discountAmount) || 0)
+    : 0
+  const buyNowShipping = isBuyNow
+    ? ((buyNowSubtotal > 50000 || ctxAppliedCoupon?.isFreeShipping) ? 0 : (buyNowSubtotal > 0 ? 99 : 0))
+    : 0
+  const buyNowGrandTotal = Math.max(0, buyNowSubtotal - buyNowDiscount + buyNowShipping)
+
   const activeCartItems = isBuyNow ? [] : ctxCartItems
-  const activeCartTotal = isBuyNow ? (Number(product?.price) || 0) : ctxCartTotal
-  const activeGrandTotal = isBuyNow ? (Number(product?.price) || 0) : ctxGrandTotal
-  const activeDiscountAmount = isBuyNow ? 0 : ctxDiscountAmount
-  const activeAppliedCoupon = isBuyNow ? null : ctxAppliedCoupon
+  const activeCartTotal = isBuyNow ? buyNowSubtotal : ctxCartTotal
+  const activeGrandTotal = isBuyNow ? buyNowGrandTotal : ctxGrandTotal
+  const activeDiscountAmount = isBuyNow ? buyNowDiscount : ctxDiscountAmount
+  const activeAppliedCoupon = ctxAppliedCoupon
+  const buyNowCouponItems = isBuyNow && (product?._id || product?.productId)
+    ? [{ productId: product._id || product.productId, quantity: 1, price: buyNowSubtotal }]
+    : null
 
   const handleApplyCheckoutCoupon = async () => {
     if (!checkoutCouponCode.trim()) return
     setIsApplyingCheckoutCoupon(true)
     setCheckoutCouponError('')
-    const result = await applyCoupon(checkoutCouponCode)
+    const result = await applyCoupon(checkoutCouponCode, buyNowCouponItems)
     if (!result.success) {
       setCheckoutCouponError(result.message)
     } else {
@@ -335,7 +347,7 @@ export default function CheckoutModal({
     setSubmitting(false)
   }
 
-  const displayTotal = isBuyNow ? (Number(product?.price) || 0) : activeGrandTotal
+  const displayTotal = activeGrandTotal
 
   return (
 
@@ -448,57 +460,55 @@ export default function CheckoutModal({
                 </div>
 
                 {/* Shopify-style Coupon Panel */}
-                {!isBuyNow && (
-                  <div className="mt-5 border-t border-white/10 pt-4">
-                    <p className="text-[9px] font-black uppercase tracking-[0.2em] text-white/40 mb-2">Discount Code</p>
-                    {!activeAppliedCoupon && (
-                      <p className="mb-2 text-[10px] font-medium text-white/50">Use CHRISTMAS10 for 10% off, up to ₹2,000.</p>
-                    )}
-                    {activeAppliedCoupon ? (
-                      <div className="flex items-center justify-between rounded-lg border border-green-500/20 bg-green-500/5 px-3 py-2 text-[12px]">
-                        <span className="font-bold text-green-400 uppercase tracking-wide">
-                          {activeAppliedCoupon.code} ({activeAppliedCoupon.discountPercentage}%)
-                        </span>
-                        <button 
-                          type="button" 
-                          onClick={removeCoupon} 
-                          className="text-[10px] font-bold uppercase tracking-widest text-white/40 hover:text-red-400 transition-colors"
+                <div className="mt-5 border-t border-white/10 pt-4">
+                  <p className="text-[9px] font-black uppercase tracking-[0.2em] text-white/40 mb-2">Discount Code</p>
+                  {!activeAppliedCoupon && (
+                    <p className="mb-2 text-[10px] font-medium text-white/50">Use CHRISTMAS10 for 10% off, up to ₹2,000.</p>
+                  )}
+                  {activeAppliedCoupon ? (
+                    <div className="flex items-center justify-between rounded-lg border border-green-500/20 bg-green-500/5 px-3 py-2 text-[12px]">
+                      <span className="font-bold text-green-400 uppercase tracking-wide">
+                        {activeAppliedCoupon.code} ({activeAppliedCoupon.discountPercentage}%)
+                      </span>
+                      <button 
+                        type="button" 
+                        onClick={removeCoupon} 
+                        className="text-[10px] font-bold uppercase tracking-widest text-white/40 hover:text-red-400 transition-colors"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <div>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          placeholder="Enter Promo Code"
+                          value={checkoutCouponCode}
+                          onChange={e => setCheckoutCouponCode(e.target.value)}
+                          className="flex-1 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-[11px] uppercase text-white outline-none focus:border-white/30 placeholder:normal-case placeholder:text-white/20 font-medium"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleApplyCheckoutCoupon}
+                          disabled={!checkoutCouponCode.trim() || isApplyingCheckoutCoupon}
+                          className="rounded-lg bg-gold text-black px-4 py-2 text-[10px] font-black uppercase tracking-widest transition-colors hover:bg-yellow-400 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          Remove
+                          {isApplyingCheckoutCoupon ? '...' : 'Apply'}
                         </button>
                       </div>
-                    ) : (
-                      <div>
-                        <div className="flex gap-2">
-                          <input
-                            type="text"
-                            placeholder="Enter Promo Code"
-                            value={checkoutCouponCode}
-                            onChange={e => setCheckoutCouponCode(e.target.value)}
-                            className="flex-1 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-[11px] uppercase text-white outline-none focus:border-white/30 placeholder:normal-case placeholder:text-white/20 font-medium"
-                          />
-                          <button
-                            type="button"
-                            onClick={handleApplyCheckoutCoupon}
-                            disabled={!checkoutCouponCode.trim() || isApplyingCheckoutCoupon}
-                            className="rounded-lg bg-gold text-black px-4 py-2 text-[10px] font-black uppercase tracking-widest transition-colors hover:bg-yellow-400 disabled:opacity-50 disabled:cursor-not-allowed"
-                          >
-                            {isApplyingCheckoutCoupon ? '...' : 'Apply'}
-                          </button>
-                        </div>
-                        {checkoutCouponError && (
-                          <p className="mt-1.5 text-[10px] font-semibold text-red-400">
-                            {checkoutCouponError}
-                          </p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
+                      {checkoutCouponError && (
+                        <p className="mt-1.5 text-[10px] font-semibold text-red-400">
+                          {checkoutCouponError}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
 
                 {/* Totals */}
                 <div className="mt-5 border-t border-white/10 pt-4 space-y-2">
-                  {!isBuyNow && activeCartTotal !== activeGrandTotal && (
+                  {(activeAppliedCoupon || activeCartTotal !== activeGrandTotal) && (
                     <>
                       <div className="flex items-center justify-between text-[11px] text-white/60">
                         <span>Subtotal</span>
@@ -671,12 +681,63 @@ export default function CheckoutModal({
 
                 {/* Footer */}
                 <div className="shrink-0 border-t border-neutral-100 bg-white px-6 py-5">
-                  {/* Mobile total */}
-                  <div className="lg:hidden flex items-center justify-between mb-4">
-                    <span className="text-[11px] font-semibold text-neutral-500 uppercase tracking-wider">Order Total</span>
-                    <span className="font-serif text-[20px] font-black text-black">
-                      ₹{displayTotal.toLocaleString('en-IN')}
-                    </span>
+                  {/* Mobile coupon + total: Buy Now never opens the cart drawer */}
+                  <div className="lg:hidden mb-4 space-y-3">
+                    <div>
+                      <p className="text-[10px] font-black uppercase tracking-[0.18em] text-neutral-500 mb-2">Discount Code</p>
+                      {!activeAppliedCoupon && (
+                        <p className="mb-2 text-[11px] font-medium text-neutral-500">Use CHRISTMAS10 for 10% off, up to ₹2,000.</p>
+                      )}
+                      {activeAppliedCoupon ? (
+                        <div className="flex items-center justify-between rounded-lg border border-green-200 bg-green-50/50 px-3 py-2">
+                          <span className="text-[12px] font-black uppercase tracking-wide text-green-700">
+                            {activeAppliedCoupon.code} ({activeAppliedCoupon.discountPercentage}%)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={removeCoupon}
+                            className="text-[10px] font-bold uppercase tracking-widest text-neutral-400 hover:text-red-500"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ) : (
+                        <div>
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              placeholder="Enter Promo Code"
+                              value={checkoutCouponCode}
+                              onChange={e => setCheckoutCouponCode(e.target.value)}
+                              className="flex-1 rounded-lg border border-neutral-200 bg-white px-3 py-2 text-[12px] uppercase text-neutral-900 outline-none focus:border-black placeholder:normal-case placeholder:text-neutral-300 font-medium"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleApplyCheckoutCoupon}
+                              disabled={!checkoutCouponCode.trim() || isApplyingCheckoutCoupon}
+                              className="rounded-lg bg-black text-white px-4 py-2 text-[10px] font-black uppercase tracking-widest disabled:opacity-50"
+                            >
+                              {isApplyingCheckoutCoupon ? '...' : 'Apply'}
+                            </button>
+                          </div>
+                          {checkoutCouponError && (
+                            <p className="mt-1.5 text-[10px] font-semibold text-red-500">{checkoutCouponError}</p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    {activeAppliedCoupon && (
+                      <div className="flex items-center justify-between text-[12px] text-green-700 font-bold">
+                        <span>Discount ({activeAppliedCoupon.code})</span>
+                        <span>– ₹{activeDiscountAmount.toLocaleString('en-IN')}</span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-neutral-500 uppercase tracking-wider">Order Total</span>
+                      <span className="font-serif text-[20px] font-black text-black">
+                        ₹{displayTotal.toLocaleString('en-IN')}
+                      </span>
+                    </div>
                   </div>
 
                   <button
