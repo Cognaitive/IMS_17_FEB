@@ -4,6 +4,8 @@ const { app, request, startDb, stopDb, clearDb, createUser } = require("./setup"
 const razorpay = require("../config/razorpay");
 const { Product } = require("../models/Product");
 const Order = require("../models/Order");
+const Coupon = require("../models/Coupon");
+const { christmas10CouponDoc } = require("../utils/couponMath");
 
 describe("store checkout and webhook", () => {
   const razorpayOrders = [];
@@ -52,6 +54,92 @@ describe("store checkout and webhook", () => {
       .post("/api/store/create-order")
       .send({ items: [{ productId: watch._id, quantity: 1 }], couponCode: "TEST1" });
     assert.equal(res.status, 400);
+  });
+
+  it("applies CHRISTMAS10 as 10% of product subtotal and charges Razorpay the discounted total", async () => {
+    await Coupon.create(christmas10CouponDoc());
+    const cheap = await Product.create({
+      brand: "Titan",
+      sku: "T-CHEAP",
+      title: "Titan Cheap",
+      price: 14995,
+      inventory: 2,
+      images: ["https://cdn.example.com/b.webp"],
+    });
+
+    const validate = await request(app)
+      .post("/api/store/validate-coupon")
+      .send({
+        code: "christmas10",
+        orderAmount: 1,
+        items: [{ productId: cheap._id, quantity: 1 }],
+      });
+    assert.equal(validate.status, 200);
+    assert.equal(validate.body.data.code, "CHRISTMAS10");
+    assert.equal(validate.body.data.discountAmount, 1499.5);
+
+    const res = await request(app)
+      .post("/api/store/create-order")
+      .send({ items: [{ productId: cheap._id, quantity: 1 }], couponCode: "Christmas10" });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.originalAmount, 14995);
+    assert.equal(res.body.discountAmount, 1499.5);
+    assert.equal(res.body.finalAmount, 13594.5);
+    assert.equal(razorpayOrders.at(-1).amount, 1359450);
+
+    const order = await Order.findOne({ razorpayOrderId: razorpayOrders.at(-1).id });
+    assert.equal(order.subtotal, 14995);
+    assert.equal(order.discountAmount, 1499.5);
+    assert.equal(order.couponCode, "CHRISTMAS10");
+    assert.equal(order.shipping, 99);
+    assert.equal(order.total, 13594.5);
+    assert.equal(order.paymentStatus, "pending");
+  });
+
+  it("caps CHRISTMAS10 at ₹2000 when 10% would be higher", async () => {
+    await Coupon.create(christmas10CouponDoc());
+    const expensive = await Product.create({
+      brand: "Longines",
+      sku: "L-CAP",
+      title: "Longines Cap",
+      price: 170000,
+      inventory: 1,
+      images: ["https://cdn.example.com/c.webp"],
+    });
+
+    const res = await request(app)
+      .post("/api/store/create-order")
+      .send({ items: [{ productId: expensive._id, quantity: 1 }], couponCode: "CHRISTMAS10" });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.originalAmount, 170000);
+    assert.equal(res.body.discountAmount, 2000);
+    assert.equal(res.body.finalAmount, 168000);
+    assert.equal(razorpayOrders.at(-1).amount, 16800000);
+
+    const order = await Order.findOne({ razorpayOrderId: razorpayOrders.at(-1).id });
+    assert.equal(order.discountAmount, 2000);
+    assert.equal(order.couponCode, "CHRISTMAS10");
+    assert.equal(order.total, 168000);
+    assert.equal(order.shipping, 0);
+  });
+
+  it("leaves totals unchanged for a wrong coupon and does not apply a removed code", async () => {
+    await Coupon.create(christmas10CouponDoc());
+    const wrong = await request(app)
+      .post("/api/store/create-order")
+      .send({ items: [{ productId: watch._id, quantity: 1 }], couponCode: "NOTREAL" });
+    assert.equal(wrong.status, 400);
+
+    const plain = await request(app)
+      .post("/api/store/create-order")
+      .send({ items: [{ productId: watch._id, quantity: 1 }] });
+    assert.equal(plain.status, 200);
+    assert.equal(plain.body.discountAmount, 0);
+    assert.equal(plain.body.finalAmount, 30099);
+    const order = await Order.findOne({ razorpayOrderId: razorpayOrders.at(-1).id });
+    assert.equal(order.couponCode, "");
+    assert.equal(order.discountAmount, 0);
+    assert.equal(order.total, 30099);
   });
 
   it("rejects an unsigned payment confirmation", async () => {

@@ -7,6 +7,7 @@ const rateLimit = require("express-rate-limit");
 const DashboardStats = require("./models/DashboardStats");
 const { Product } = require("./models/Product");
 const { recomputeDashboardStats } = require("./utils/recomputeDashboardStats");
+const { ensureChristmasCoupon } = require("./utils/ensureChristmasCoupon");
 
 // Load env vars
 dotenv.config();
@@ -116,6 +117,13 @@ app.use(errorHandler);
 async function startServer() {
   // Connect to database first (so bootstrap queries are safe)
   await connectDB();
+
+  try {
+    await ensureChristmasCoupon();
+    console.log("✅ CHRISTMAS10 coupon is active (10% off, max ₹2000)");
+  } catch (couponErr) {
+    console.error("❌ Failed to ensure CHRISTMAS10 coupon:", couponErr.message);
+  }
 
   // Start server
   const PORT = process.env.PORT || 5000;

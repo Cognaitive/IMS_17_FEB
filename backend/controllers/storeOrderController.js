@@ -11,6 +11,11 @@ const { updateDashboardStatsInBackground } = require("./productController");
 const nodemailer = require("nodemailer");
 const shiprocketService = require("../services/shiprocketService");
 const { escapeFields } = require("../utils/escapeHtml");
+const {
+  roundInr,
+  normalizeCouponCode,
+  computeCouponDiscount,
+} = require("../utils/couponMath");
 
 // Reusable server-side high-fidelity HTML Invoice Generator for email attachments
 function buildInvoiceHtml(order) {
@@ -303,7 +308,8 @@ function buildInvoiceHtml(order) {
 // @access  Public (Store)
 exports.createRazorpayOrder = async (req, res) => {
   try {
-    const { items, couponCode, shippingAddress } = req.body;
+    const { items, shippingAddress } = req.body;
+    const couponCode = normalizeCouponCode(req.body.couponCode);
 
     if (!items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ success: false, message: "Valid items array is required" });
@@ -357,7 +363,7 @@ exports.createRazorpayOrder = async (req, res) => {
     // Apply Coupon Logic
     let activeCoupon = null;
     if (couponCode) {
-      activeCoupon = await Coupon.findOne({ code: couponCode.toUpperCase(), isActive: true });
+      activeCoupon = await Coupon.findOne({ code: couponCode, isActive: true });
     } else {
       // Find the first active automatic coupon
       const autoCoupons = await Coupon.find({ method: 'automatic', isActive: true });
@@ -464,23 +470,22 @@ exports.createRazorpayOrder = async (req, res) => {
           eligibleAmount = totalAmount;
         }
 
-        if (activeCoupon.discountType === 'fixed') {
-          discountAmount = Math.min(activeCoupon.discountValue || 0, eligibleAmount);
-        } else {
-          discountAmount = eligibleAmount * ((activeCoupon.discountPercentage || 0) / 100);
-        }
+        discountAmount = computeCouponDiscount({ coupon: activeCoupon, eligibleAmount });
       }
       couponUsed = activeCoupon.code;
     } else if (couponCode) {
       return res.status(400).json({ success: false, message: "Invalid or inactive coupon code" });
     }
 
+    discountAmount = roundInr(discountAmount);
+    if (discountAmount > totalAmount) discountAmount = totalAmount;
+
     // Shipping Logic (Free shipping above ₹50,000)
     let shippingAmount = totalAmount > 50000 ? 0 : 99;
     if (shippingOverride) {
       shippingAmount = 0;
     }
-    finalAmount = (totalAmount - discountAmount) + shippingAmount;
+    finalAmount = roundInr((totalAmount - discountAmount) + shippingAmount);
 
     if (finalAmount <= 0) {
       finalAmount = 1;
@@ -600,7 +605,7 @@ exports.verifyPayment = async (req, res) => {
       // Increment coupon uses if applied
       if (couponCode) {
         await Coupon.findOneAndUpdate(
-          { code: couponCode.toUpperCase() },
+          { code: normalizeCouponCode(couponCode) },
           { $inc: { uses: 1 } }
         );
       }
@@ -872,13 +877,14 @@ exports.verifyPayment = async (req, res) => {
 // @access  Public (Store)
 exports.validateCoupon = async (req, res) => {
   try {
-    const { code, orderAmount, items } = req.body;
+    const { orderAmount, items } = req.body;
+    const code = normalizeCouponCode(req.body.code);
 
     if (!code || !orderAmount) {
       return res.status(400).json({ success: false, message: "Coupon code and order amount are required" });
     }
 
-    const coupon = await Coupon.findOne({ code: code.toUpperCase() });
+    const coupon = await Coupon.findOne({ code });
 
     if (!coupon) {
       return res.status(404).json({ success: false, message: "Invalid coupon code" });
@@ -892,13 +898,10 @@ exports.validateCoupon = async (req, res) => {
       return res.status(400).json({ success: false, message: "This coupon has expired" });
     }
 
-    if (orderAmount < coupon.minOrderAmount) {
-      return res.status(400).json({ success: false, message: `Minimum order amount to apply this coupon is ₹${coupon.minOrderAmount}` });
-    }
-
-    // Resolve items and calculate discount
+    // Resolve items and calculate discount from database prices
     const Product = mongoose.model("Product");
     let discountAmount = 0;
+    let serverSubtotal = Number(orderAmount) || 0;
     
     if (Array.isArray(items) && items.length > 0) {
       const orderItemsWithDetails = [];
@@ -908,10 +911,11 @@ exports.validateCoupon = async (req, res) => {
           orderItemsWithDetails.push({
             product,
             quantity: item.quantity,
-            price: product.price || 0
+            price: Number(product.price) || 0
           });
         }
       }
+      serverSubtotal = orderItemsWithDetails.reduce((sum, item) => sum + (item.price * item.quantity), 0);
 
       // AppliesTo rules
       let eligibleAmount = 0;
@@ -935,29 +939,23 @@ exports.validateCoupon = async (req, res) => {
         }
         eligibleAmount = eligibleItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
       } else {
-        eligibleAmount = orderAmount;
+        eligibleAmount = orderItemsWithDetails.reduce((sum, item) => sum + (item.price * item.quantity), 0);
       }
 
-      // Calculate discount amount based on type
-      if (coupon.discountType === 'fixed') {
-        discountAmount = Math.min(coupon.discountValue || 0, eligibleAmount);
-      } else {
-        discountAmount = eligibleAmount * ((coupon.discountPercentage || 0) / 100);
-      }
+      discountAmount = computeCouponDiscount({ coupon, eligibleAmount });
     } else {
       // Fallback if no items array passed
       if (coupon.appliesTo !== 'all') {
         return res.status(400).json({ success: false, message: "This coupon is restricted to specific products or collections." });
       }
-      if (coupon.discountType === 'fixed') {
-        discountAmount = Math.min(coupon.discountValue || 0, orderAmount);
-      } else {
-        discountAmount = orderAmount * ((coupon.discountPercentage || 0) / 100);
-      }
+      discountAmount = computeCouponDiscount({ coupon, eligibleAmount: orderAmount });
     }
 
-    // Convert back to dynamic percentage for storefront rendering
-    const discountPct = Number(((discountAmount / orderAmount) * 100).toFixed(4));
+    if (serverSubtotal < coupon.minOrderAmount) {
+      return res.status(400).json({ success: false, message: `Minimum order amount to apply this coupon is ₹${coupon.minOrderAmount}` });
+    }
+
+    const discountPct = serverSubtotal > 0 ? Number(((discountAmount / serverSubtotal) * 100).toFixed(4)) : 0;
 
     res.status(200).json({
       success: true,
@@ -965,6 +963,8 @@ exports.validateCoupon = async (req, res) => {
       data: {
         code: coupon.code,
         discountPercentage: discountPct,
+        discountAmount,
+        maxDiscountAmount: coupon.maxDiscountAmount || 0,
         minOrderAmount: coupon.minOrderAmount,
         isFreeShipping: coupon.discountType === 'shipping'
       }

@@ -204,6 +204,9 @@ export default function CartDrawer() {
                 {/* Coupon UI */}
                 <div className="mb-6">
                   <p className="text-[11px] font-bold uppercase tracking-widest text-neutral-500 mb-2.5">Promo / Discount Code</p>
+                  {!appliedCoupon && (
+                    <p className="mb-2.5 text-[11px] font-medium text-neutral-500">Use CHRISTMAS10 for 10% off, up to ₹2,000.</p>
+                  )}
                   {appliedCoupon ? (
                     <div className="flex items-center justify-between rounded-lg border border-green-200 bg-green-50/50 px-4 py-3">
                       <div className="flex items-center gap-2.5 text-green-700">

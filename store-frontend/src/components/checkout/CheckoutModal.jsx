@@ -451,6 +451,9 @@ export default function CheckoutModal({
                 {!isBuyNow && (
                   <div className="mt-5 border-t border-white/10 pt-4">
                     <p className="text-[9px] font-black uppercase tracking-[0.2em] text-white/40 mb-2">Discount Code</p>
+                    {!activeAppliedCoupon && (
+                      <p className="mb-2 text-[10px] font-medium text-white/50">Use CHRISTMAS10 for 10% off, up to ₹2,000.</p>
+                    )}
                     {activeAppliedCoupon ? (
                       <div className="flex items-center justify-between rounded-lg border border-green-500/20 bg-green-500/5 px-3 py-2 text-[12px]">
                         <span className="font-bold text-green-400 uppercase tracking-wide">

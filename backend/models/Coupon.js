@@ -73,6 +73,11 @@ const couponSchema = new mongoose.Schema({
     required: [true, 'Please provide minimum order amount'],
     default: 0,
   },
+  maxDiscountAmount: {
+    type: Number,
+    default: 0,
+    min: 0,
+  },
   validUntil: {
     type: Date,
     required: [true, 'Please provide an expiration date'],

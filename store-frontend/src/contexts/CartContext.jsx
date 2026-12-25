@@ -49,7 +49,11 @@ export function CartProvider({ children }) {
   }, [cartItems])
 
   const discountAmount = useMemo(() => {
-    return appliedCoupon ? cartTotal * (appliedCoupon.discountPercentage / 100) : 0
+    if (!appliedCoupon) return 0
+    if (appliedCoupon.discountAmount != null && Number.isFinite(Number(appliedCoupon.discountAmount))) {
+      return Math.max(0, Number(appliedCoupon.discountAmount))
+    }
+    return cartTotal * (appliedCoupon.discountPercentage / 100)
   }, [cartTotal, appliedCoupon])
 
   const shippingValue = (cartTotal > 50000 || cartItems.length === 0 || appliedCoupon?.isFreeShipping) ? 0 : 99
@@ -146,7 +150,7 @@ export function CartProvider({ children }) {
   const applyCoupon = async (code) => {
      try {
       const res = await axios.post(`${API_BASE}/api/store/validate-coupon`, { 
-        code, 
+        code: String(code || '').trim(), 
         orderAmount: cartTotal,
         items: cartItems.map(item => ({
           productId: item.productId || item._id,
@@ -166,6 +170,23 @@ export function CartProvider({ children }) {
   const removeCoupon = () => {
     setAppliedCoupon(null)
   }
+
+  const cartSignature = cartItems.map(item => `${item.productId || item.key}:${item.qty || 1}`).join('|')
+
+  useEffect(() => {
+    if (!appliedCoupon?.code) return undefined
+    if (cartItems.length === 0) {
+      setAppliedCoupon(null)
+      return undefined
+    }
+    let cancelled = false
+    applyCoupon(appliedCoupon.code).then((result) => {
+      if (!cancelled && !result.success) setAppliedCoupon(null)
+    })
+    return () => { cancelled = true }
+    // Re-price the coupon from the server whenever the cart lines change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartSignature])
 
   // Auto-resume checkout intent once user logs in or registers successfully
   useEffect(() => {
