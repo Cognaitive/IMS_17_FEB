@@ -7,7 +7,10 @@
 
 .table-header {
   display: grid;
-  grid-template-columns: 0.3fr 60px 0.8fr 1.5fr 1.5fr 1.5fr 1fr 1.5fr 1.5fr 2.6fr;
+  /* IMAGE is a fixed track so the header stays over the 44px thumb.
+     0.8fr collapsed to ~74px at laptop widths and sat on top of S.NO. */
+  grid-template-columns: 0.3fr 60px 96px 1.5fr 1.5fr 1.5fr 1fr 1.5fr 1.5fr 2.6fr;
+  align-items: center;
   background-color: #f8f9fa;
   border-bottom: 2px solid #e0e0e0;
   padding: 1rem;
@@ -25,7 +28,7 @@
 
 .table-row {
   display: grid;
-  grid-template-columns: 0.3fr 60px 0.8fr 1.5fr 1.5fr 1.5fr 1fr 1.5fr 1.5fr 2.6fr;
+  grid-template-columns: 0.3fr 60px 96px 1.5fr 1.5fr 1.5fr 1fr 1.5fr 1.5fr 2.6fr;
   border-bottom: 1px solid #f0f0f0;
   padding: 0.5rem 1rem;
   align-items: center;
@@ -225,9 +228,16 @@
 }
 
 @media (max-width: 1200px) {
+  .table-container {
+    overflow-x: auto;
+  }
+
   .table-header,
   .table-row {
-    grid-template-columns: 0.5fr 0.6fr 1.2fr 1.2fr 1fr 0.8fr 1.2fr 1.2fr 2.4fr;
+    /* Keep all 10 tracks. The old 9-col template wrapped ACTIONS and
+       shifted IMAGE onto S.NO because header and rows no longer matched. */
+    grid-template-columns: 0.3fr 60px 96px 1.5fr 1.5fr 1.5fr 1fr 1.5fr 1.5fr 2.6fr;
+    min-width: 1080px;
     font-size: 0.85rem;
   }
 }
@@ -239,7 +249,7 @@
 
   .table-header,
   .table-row {
-    min-width: 920px;
+    min-width: 1080px;
   }
 
   .action-btn {

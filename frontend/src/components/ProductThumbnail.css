@@ -83,9 +83,19 @@
   opacity: 1;
 }
 
+/* Header IMAGE label — center over the thumbnail column, not the clip box. */
+.table-header .table-cell.image {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  text-align: center;
+}
+
 /* Desktop table thumbnail — fixed box, clipped to cell (no bleed into next row).
    Keep in sync with InventoryTable ROW_HEIGHT (76). Worktree deploys that omit
    these rules + itemSize=50 will make real product thumbs overflow again. */
+.table-row .table-cell.image,
 .table-cell.image {
   display: flex;
   align-items: center;

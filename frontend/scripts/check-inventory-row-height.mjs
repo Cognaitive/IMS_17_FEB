@@ -97,6 +97,21 @@ function checkSourceFile(relPath) {
     if (!/\.table-row/.test(text) || !/overflow:\s*hidden/.test(text)) {
       fail(`${relPath} .table-row must use overflow:hidden to clip thumb bleed`);
     }
+    if (/grid-template-columns:\s*0\.5fr\s+0\.6fr\s+1\.2fr/.test(text)) {
+      fail(
+        `${relPath} still has the 9-column 1200px template. ` +
+          `Inventory table has 10 cells (checkbox, S.NO, IMAGE, …); keep 10 tracks.`
+      );
+    }
+    const tenCol =
+      /grid-template-columns:\s*0\.3fr\s+60px\s+96px\s+1\.5fr\s+1\.5fr\s+1\.5fr\s+1fr\s+1\.5fr\s+1\.5fr\s+2\.6fr/g;
+    const matches = text.match(tenCol) || [];
+    if (matches.length < 2) {
+      fail(
+        `${relPath} must use the 10-column IMAGE layout ` +
+          `(0.3fr 60px 96px …) on both .table-header and .table-row.`
+      );
+    }
   }
 
   console.log(`[check-inventory-row-height] OK source: ${relPath}`);
@@ -183,6 +198,32 @@ function checkDist() {
   if (strictDist && !sawClipCss) {
     fail(
       `dist/ CSS missing .table-cell.image max-height:48px / 44px thumb clip — refusing deploy.`
+    );
+  }
+
+  let sawTenCol = false;
+  for (const abs of cssFiles) {
+    const text = read(abs);
+    if (/grid-template-columns:\s*\.?5fr\s+\.?6fr\s+1\.2fr/.test(text)) {
+      fail(
+        `${path.relative(rootDir, abs)} still has the 9-column inventory template — refusing deploy.`
+      );
+    }
+    if (
+      /grid-template-columns:\s*\.?3fr\s+60px\s+96px\s+1\.5fr\s+1\.5fr\s+1\.5fr\s+1fr\s+1\.5fr\s+1\.5fr\s+2\.6fr/.test(
+        text
+      )
+    ) {
+      sawTenCol = true;
+      console.log(
+        `[check-inventory-row-height] OK dist 10-col IMAGE layout: ${path.relative(rootDir, abs)}`
+      );
+      break;
+    }
+  }
+  if (strictDist && !sawTenCol) {
+    fail(
+      `dist/ CSS missing 10-column inventory IMAGE layout (60px 96px) — refusing deploy.`
     );
   }
 
