@@ -1,5 +1,5 @@
-import { useState, useMemo, useContext } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useState, useMemo, useContext, useEffect } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'react-hot-toast'
 import { useDebounce } from '../hooks/useDebounce'
@@ -7,7 +7,7 @@ import { useIsMobile } from '../hooks/useMediaQuery'
 import { AuthContext } from '../context/AuthContext'
 import ImsHeaderActions from '../components/ImsHeaderActions'
 import { getDisplayBrand } from '../utils/brandUtils'
-import { canEditProducts as canEditProductsFor } from '../utils/roles'
+import { canEditProducts as canEditProductsFor, isStoreAdmin } from '../utils/roles'
 import { isUsnBrand } from '../utils/usn'
 import {
   isEnrichableProduct,
@@ -24,6 +24,7 @@ import {
 } from '../hooks/useProducts'
 import { useDashboardStats } from '../hooks/useDashboard'
 import {
+  getProduct,
   pullProductEnrichment,
   publishProduct,
   reportProductMismatch,
@@ -69,13 +70,23 @@ import MobileProductModal from '../components/mobile/MobileProductModal'
 import MobileActionSheet from '../components/mobile/MobileActionSheet'
 import MobileSelectionBar from '../components/mobile/MobileSelectionBar'
 import MobilePagination from '../components/mobile/MobilePagination'
+import ImsPageTabs from './dashboard/ImsPageTabs'
+import BoutiqueWorkspace, { BoutiqueProductActivity } from './dashboard/BoutiqueWorkspace'
+import BoutiqueBootstrap from '../boutique/BoutiqueBootstrap'
 import './Dashboard.css'
 import './MobileDashboard.css'
+import './dashboard/BoutiqueWorkspace.css'
 
 const Dashboard = () => {
   const { user, logout } = useContext(AuthContext)
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const isMobile = useIsMobile()
+  const pageView = searchParams.get('view') || 'inventory'
+  const owner = isStoreAdmin(user)
+  const activeView = owner
+    ? (pageView === 'boutique' || pageView === 'customers' ? 'boutique' : 'inventory')
+    : (pageView === 'boutique' || pageView === 'customers' ? 'customers' : 'inventory')
   const queryClient = useQueryClient()
   const [filters, setFilters] = useState({
     brand: '',
@@ -570,6 +581,59 @@ const Dashboard = () => {
     setShowModal(true)
   }
 
+  const openInventoryProduct = async (productId) => {
+    if (!productId) return
+    const next = new URLSearchParams(searchParams)
+    next.delete('view')
+    next.delete('customer')
+    next.delete('staff')
+    next.delete('panel')
+    next.delete('pivot')
+    next.set('product', String(productId))
+    setSearchParams(next)
+  }
+
+  useEffect(() => {
+    const productId = searchParams.get('product')
+    if (!productId || activeView !== 'inventory') return
+    let cancelled = false
+    getProduct(productId)
+      .then((res) => {
+        if (!cancelled && res?.data) handleViewProduct(res.data)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [searchParams, activeView])
+
+  const changePageView = (view) => {
+    const next = new URLSearchParams(searchParams)
+    if (view === 'inventory') next.delete('view')
+    else next.set('view', view)
+    next.delete('customer')
+    next.delete('staff')
+    next.delete('panel')
+    next.delete('pivot')
+    next.delete('item')
+    next.delete('record')
+    next.delete('product')
+    setSearchParams(next)
+  }
+
+  const openBoutiqueCustomer = (customerId) => {
+    const next = new URLSearchParams(searchParams)
+    next.set('view', isStoreAdmin(user) ? 'boutique' : 'customers')
+    next.set('customer', customerId)
+    next.delete('product')
+    setSearchParams(next)
+    setShowModal(false)
+  }
+
+  const boutiqueActivity = selectedProduct ? (
+    <BoutiqueProductActivity product={selectedProduct} onOpenCustomer={openBoutiqueCustomer} />
+  ) : null
+
   const handleEditProduct = (product) => {
     setSelectedProduct(product)
     setModalMode('edit')
@@ -647,7 +711,11 @@ const Dashboard = () => {
   const handleModalClose = () => {
     setShowModal(false)
     setSelectedProduct(null)
-    // No need to reload - React Query handles cache updates
+    if (searchParams.get('product')) {
+      const next = new URLSearchParams(searchParams)
+      next.delete('product')
+      setSearchParams(next, { replace: true })
+    }
   }
 
   const handleOpenExport = () => {
@@ -670,6 +738,7 @@ const Dashboard = () => {
   if (isMobile) {
     return (
       <div className="mobile-dashboard">
+        <BoutiqueBootstrap />
         <MobileHeader
           user={user}
           onLogout={logout}
@@ -685,6 +754,13 @@ const Dashboard = () => {
               : undefined
           }
         />
+        <ImsPageTabs user={user} view={activeView} onChange={changePageView} />
+        {activeView !== 'inventory' ? (
+          <main className="mobile-dashboard-main">
+            <BoutiqueWorkspace view={activeView} onOpenProduct={openInventoryProduct} />
+          </main>
+        ) : (
+        <>
 
         {(user?.canViewStats !== false) && <MobileStatsBar stats={stats} />}
 
@@ -832,6 +908,8 @@ const Dashboard = () => {
             </button>
           )
         )}
+        </>
+        )}
 
         <MobileFilterSheet
           isOpen={showFilterSheet}
@@ -931,6 +1009,7 @@ const Dashboard = () => {
                   }
                 : undefined
             }
+            boutiqueActivity={boutiqueActivity}
           />
         )}
 
@@ -962,6 +1041,7 @@ const Dashboard = () => {
   // Desktop Layout (unchanged)
   return (
     <div className="dashboard">
+      <BoutiqueBootstrap />
       <header className="dashboard-header">
         <div className="header-content">
           <div className="dashboard-brand">
@@ -980,7 +1060,10 @@ const Dashboard = () => {
           />
         </div>
       </header>
-
+      <ImsPageTabs user={user} view={activeView} onChange={changePageView} />
+      {activeView !== 'inventory' ? (
+        <BoutiqueWorkspace view={activeView} onOpenProduct={openInventoryProduct} />
+      ) : (
       <main className="dashboard-main">
         {loading && !stats && products.length === 0 ? (
           <div className="loading">Loading...</div>
@@ -1245,6 +1328,7 @@ const Dashboard = () => {
           </>
         )}
       </main>
+      )}
 
       {showModal && (
         <ProductModal
@@ -1283,6 +1367,7 @@ const Dashboard = () => {
                 }
               : undefined
           }
+          boutiqueActivity={boutiqueActivity}
         />
       )}
 

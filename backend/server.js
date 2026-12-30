@@ -100,6 +100,7 @@ app.use("/api/notifications", require("./routes/notificationRoutes"));
 app.use("/api/owner", require("./routes/ownerRoutes"));
 app.use("/api/mismatch-reports", require("./routes/mismatchReportRoutes"));
 app.use("/api/internal", require("./routes/internalJobRoutes"));
+app.use("/api/boutique", require("./routes/boutiquePortalRoutes"));
 
 // Dynamic XML Sitemap for Search Engine Crawlers
 const sitemapController = require("./controllers/sitemapController");

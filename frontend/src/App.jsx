@@ -23,6 +23,7 @@ import StoreCustomersList from './pages/my-store/StoreCustomersList'
 import StoreQueries from './pages/my-store/StoreQueries'
 import StoreStaffs from './pages/my-store/StoreStaffs'
 import StoreAnalytics from './pages/my-store/StoreAnalytics'
+import BoutiqueRedirect from './pages/dashboard/BoutiqueRedirect'
 import './App.css'
 
 function App() {
@@ -101,6 +102,12 @@ function App() {
                 <Route path="analytics" element={<StoreAnalytics />} />
               </Route>
               
+              <Route path="/boutique" element={<PrivateRoute><BoutiqueRedirect kind="home" /></PrivateRoute>} />
+              <Route path="/boutique/staff" element={<PrivateRoute><BoutiqueRedirect kind="staffList" /></PrivateRoute>} />
+              <Route path="/boutique/staff/:staffId" element={<PrivateRoute><BoutiqueRedirect kind="staff" /></PrivateRoute>} />
+              <Route path="/boutique/sales" element={<PrivateRoute><BoutiqueRedirect kind="sales" /></PrivateRoute>} />
+              <Route path="/boutique/customers" element={<PrivateRoute><BoutiqueRedirect kind="customers" /></PrivateRoute>} />
+              <Route path="/boutique/customers/:customerId" element={<PrivateRoute><BoutiqueRedirect kind="customer" /></PrivateRoute>} />
               <Route path="/" element={<Navigate to="/dashboard" replace />} />
             </Routes>
           </div>

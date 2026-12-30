@@ -47,6 +47,7 @@ const MobileProductModal = ({
   dynamicStrapMaterials = [],
   canEditSeo,
   onMarkUsnSold,
+  boutiqueActivity = null,
 }) => {
   const { user } = useContext(AuthContext)
   const isBasicInfoReadOnly = mode === 'view' || (isStaff(user) && user?.canEditBasicInfo === false)
@@ -504,6 +505,7 @@ const MobileProductModal = ({
           </h2>
           <button onClick={onClose} className="mobile-modal-close">×</button>
         </div>
+        {mode === 'view' && boutiqueActivity}
 
         <form onSubmit={handleSubmit} className="mobile-modal-form">
           {error && <div className="mobile-error-message">{error}</div>}

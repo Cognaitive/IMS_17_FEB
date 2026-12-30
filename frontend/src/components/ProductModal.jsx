@@ -55,6 +55,7 @@ const ProductModal = ({
   onApprovePublish,
   enrichmentBusy = null,
   onMarkUsnSold,
+  boutiqueActivity = null,
 }) => {
   const handleGetDetailsClick = onGetDetails || onScanBalmain || onScanTitan
   const { user } = useContext(AuthContext)
@@ -524,6 +525,7 @@ const ProductModal = ({
             ×
           </button>
         </div>
+        {mode === 'view' && boutiqueActivity}
 
         <form onSubmit={handleSubmit} className="modal-form">
           {error && <div className="error-message">{error}</div>}
