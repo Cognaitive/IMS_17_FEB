@@ -82,6 +82,155 @@ describe("boutique CRM portal", () => {
     assert.equal(visit.sales[0].channel, "website");
   });
 
+  it("does not import unpaid website orders as boutique purchases", async () => {
+    await Order.create({
+      orderNumber: "SW-UNPAID",
+      user: customer._id,
+      items: [{ product: watch._id, name: "Tissot PRX", quantity: 1, price: 30000 }],
+      subtotal: 30000,
+      total: 30099,
+      paymentStatus: "pending",
+      orderStatus: "pending",
+    });
+    const res = await request(app).get("/api/boutique/state").set(authHeader(owner));
+    assert.equal(res.status, 200);
+    const imported = res.body.data.customers.find((row) => row.email === "buyer@example.com");
+    assert.ok(imported);
+    assert.equal(
+      res.body.data.visits.some((row) => row.orderNumber === "SW-UNPAID"),
+      false
+    );
+    assert.equal(
+      res.body.data.visits.some((row) => row.orderNumber === "SW-1001"),
+      true
+    );
+  });
+
+  it("imports a website order after it becomes paid", async () => {
+    const pending = await Order.create({
+      orderNumber: "SW-LATER",
+      user: customer._id,
+      items: [{ product: watch._id, name: "Tissot PRX", quantity: 1, price: 30000 }],
+      subtotal: 30000,
+      total: 30099,
+      paymentStatus: "pending",
+      orderStatus: "pending",
+    });
+    const before = await request(app).get("/api/boutique/state").set(authHeader(owner));
+    assert.equal(
+      before.body.data.visits.some((row) => row.orderNumber === "SW-LATER"),
+      false
+    );
+    pending.paymentStatus = "paid";
+    pending.orderStatus = "confirmed";
+    pending.paidAt = new Date("2026-12-03T10:00:00.000Z");
+    await pending.save();
+    const after = await request(app).get("/api/boutique/state").set(authHeader(owner));
+    const visit = after.body.data.visits.find((row) => row.orderNumber === "SW-LATER");
+    assert.ok(visit);
+    assert.equal(visit.outcome, "purchased");
+    assert.equal(visit.sales[0].channel, "website");
+  });
+
+  it("removes previously imported unpaid website visits and keeps walk-in sales", async () => {
+    const unpaid = await Order.create({
+      orderNumber: "SW-STALE",
+      user: customer._id,
+      items: [{ product: watch._id, name: "Tissot PRX", quantity: 1, price: 30000 }],
+      subtotal: 30000,
+      total: 30099,
+      paymentStatus: "pending",
+      orderStatus: "pending",
+    });
+    await request(app).get("/api/boutique/state").set(authHeader(owner));
+    const doc = await BoutiquePortalState.findOne({ key: "default" });
+    const imported = doc.customers.find((row) => row.email === "buyer@example.com");
+    doc.visits.push({
+      id: `ims_order_${String(unpaid._id)}`,
+      customerId: imported.id,
+      visitDate: new Date().toISOString(),
+      source: "website",
+      orderNumber: "SW-STALE",
+      outcome: "purchased",
+      sales: [{ id: "stale_sale", soldPrice: 30000, quantity: 1, channel: "website" }],
+    });
+    doc.visits.push({
+      id: "v_walkin_keep",
+      customerId: imported.id,
+      visitDate: new Date().toISOString(),
+      assistingStaffId: String(staff._id),
+      outcome: "purchased",
+      sales: [{ id: "walkin_sale", soldPrice: 12000, quantity: 1, soldByStaffId: String(staff._id) }],
+    });
+    await doc.save();
+
+    const res = await request(app).get("/api/boutique/state").set(authHeader(owner));
+    assert.equal(
+      res.body.data.visits.some((row) => row.orderNumber === "SW-STALE"),
+      false
+    );
+    assert.equal(
+      res.body.data.visits.some((row) => row.id === "v_walkin_keep"),
+      true
+    );
+    const walkIn = res.body.data.visits.find((row) => row.id === "v_walkin_keep");
+    assert.equal(walkIn.sales[0].soldPrice, 12000);
+  });
+
+  it("records website sales at the amount actually paid, including shipping", async () => {
+    await Order.create({
+      orderNumber: "SW-PAID",
+      user: customer._id,
+      items: [
+        { product: watch._id, name: "Tissot PRX", quantity: 2, price: 30000 },
+        { product: watch._id, name: "Strap", quantity: 1, price: 1000 },
+      ],
+      subtotal: 61000,
+      shipping: 99,
+      discountAmount: 1000,
+      total: 60099,
+      paymentStatus: "paid",
+      orderStatus: "confirmed",
+      paidAt: new Date("2026-12-04T10:00:00.000Z"),
+    });
+    const res = await request(app).get("/api/boutique/state").set(authHeader(owner));
+    const visit = res.body.data.visits.find((row) => row.orderNumber === "SW-PAID");
+    assert.ok(visit);
+    assert.equal(visit.sales.length, 2);
+    assert.equal(visit.sales[0].quantity, 2);
+    assert.equal(visit.sales[1].quantity, 1);
+    const recorded = visit.sales.reduce((sum, sale) => sum + sale.soldPrice * sale.quantity, 0);
+    assert.equal(Math.round(recorded), 60099);
+    assert.ok(visit.sales[0].soldPrice < 30000);
+  });
+
+  it("corrects previously imported website sale prices and leaves walk-in prices", async () => {
+    await request(app).get("/api/boutique/state").set(authHeader(owner));
+    const doc = await BoutiquePortalState.findOne({ key: "default" });
+    const imported = doc.customers.find((row) => row.email === "buyer@example.com");
+    const paidVisit = doc.visits.find((row) => row.orderNumber === "SW-1001");
+    paidVisit.sales[0].soldPrice = 63800;
+    doc.visits.push({
+      id: "v_walkin_price",
+      customerId: imported.id,
+      visitDate: new Date().toISOString(),
+      assistingStaffId: String(staff._id),
+      outcome: "purchased",
+      sales: [{ id: "walkin_price", soldPrice: 4500, quantity: 2, soldByStaffId: String(staff._id) }],
+    });
+    const paid = await Order.findOne({ orderNumber: "SW-1001" });
+    paid.total = 1;
+    await paid.save();
+    await doc.save();
+
+    const res = await request(app).get("/api/boutique/state").set(authHeader(owner));
+    const corrected = res.body.data.visits.find((row) => row.orderNumber === "SW-1001");
+    assert.equal(corrected.sales[0].soldPrice, 1);
+    const walkIn = res.body.data.visits.find((row) => row.id === "v_walkin_price");
+    assert.equal(walkIn.sales[0].soldPrice, 4500);
+    assert.equal(walkIn.sales[0].quantity, 2);
+  });
+
   it("includes IMS staff whose email uses a local preview domain", async () => {
     await createUser({
       role: "staff",

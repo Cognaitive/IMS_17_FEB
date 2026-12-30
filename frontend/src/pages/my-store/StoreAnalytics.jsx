@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import storeAdminService from '../../services/storeAdminService';
+import { isPaidRevenueOrder, paidOrderTotal } from '../../utils/orderRevenue';
 import './StoreDashboard.css';
 import './StoreAnalytics.css';
 
@@ -37,6 +38,7 @@ const generateDemoOrders = () => {
       createdAt: d.toISOString(),
       totalAmount: prod.price * qty,
       status: statuses[Math.floor(Math.random() * statuses.length)],
+      paymentStatus: "paid",
       items: [{ product: { title: prod.title, brand: prod.brand }, qty }],
       user: { name: customers[i % customers.length], email: `user${i}@example.com` },
     });
@@ -340,16 +342,18 @@ export default function StoreAnalytics() {
   }, [sourceOrders, quickFilter, selectedDate]);
 
   // KPIs
-  const currRevenue = useMemo(() => currOrders.reduce((s, o) => s + (o.total || o.totalAmount || 0), 0), [currOrders]);
-  const prevRevenue = useMemo(() => prevOrders.reduce((s, o) => s + (o.total || o.totalAmount || 0), 0), [prevOrders]);
+  const currPaidOrders = useMemo(() => currOrders.filter(isPaidRevenueOrder), [currOrders]);
+  const prevPaidOrders = useMemo(() => prevOrders.filter(isPaidRevenueOrder), [prevOrders]);
+  const currRevenue = useMemo(() => currPaidOrders.reduce((s, o) => s + paidOrderTotal(o), 0), [currPaidOrders]);
+  const prevRevenue = useMemo(() => prevPaidOrders.reduce((s, o) => s + paidOrderTotal(o), 0), [prevPaidOrders]);
   const revenueGrowth = prevRevenue ? ((currRevenue - prevRevenue) / prevRevenue) * 100 : 0;
 
   const currOrderCount = currOrders.length;
   const prevOrderCount = prevOrders.length;
   const orderGrowth = prevOrderCount ? ((currOrderCount - prevOrderCount) / prevOrderCount) * 100 : 0;
 
-  const currAOV = currOrderCount ? Math.round(currRevenue / currOrderCount) : 0;
-  const prevAOV = prevOrderCount ? Math.round(prevRevenue / prevOrderCount) : 0;
+  const currAOV = currPaidOrders.length ? Math.round(currRevenue / currPaidOrders.length) : 0;
+  const prevAOV = prevPaidOrders.length ? Math.round(prevRevenue / prevPaidOrders.length) : 0;
   const aovGrowth = prevAOV ? ((currAOV - prevAOV) / prevAOV) * 100 : 0;
 
   // Delivered rate
@@ -368,8 +372,8 @@ export default function StoreAnalytics() {
       return [0, 4, 8, 12, 16, 20, 22].map((h, i, arr) => {
         const start = new Date(s); start.setHours(h, 0, 0, 0);
         const end = new Date(s); end.setHours(i < arr.length - 1 ? arr[i + 1] : 24, 0, 0, 0);
-        const val = currOrders.filter(o => { const d = new Date(o.createdAt); return d >= start && d < end; })
-          .reduce((sum, o) => sum + (o.total || o.totalAmount || 0), 0);
+        const val = currPaidOrders.filter(o => { const d = new Date(o.createdAt); return d >= start && d < end; })
+          .reduce((sum, o) => sum + paidOrderTotal(o), 0);
         return { label: h < 12 ? `${h === 0 ? 12 : h}AM` : `${h === 12 ? 12 : h - 12}PM`, val };
       });
     }
@@ -377,11 +381,11 @@ export default function StoreAnalytics() {
     return Array.from({ length: daysCount }, (_, i) => {
       const d = new Date(); d.setDate(d.getDate() - (daysCount - 1 - i));
       const ds = d.toISOString().split('T')[0];
-      const val = currOrders.filter(o => o.createdAt && new Date(o.createdAt).toISOString().startsWith(ds))
-        .reduce((s, o) => s + (o.total || o.totalAmount || 0), 0);
+      const val = currPaidOrders.filter(o => o.createdAt && new Date(o.createdAt).toISOString().startsWith(ds))
+        .reduce((s, o) => s + paidOrderTotal(o), 0);
       return { label: DAYS[d.getDay()], val };
     });
-  }, [currOrders, quickFilter, selectedDate]);
+  }, [currPaidOrders, quickFilter, selectedDate]);
 
   // Orders count chart (same buckets)
   const ordersChartData = useMemo(() => revenueChartData.map(d => {
@@ -438,10 +442,10 @@ export default function StoreAnalytics() {
     const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     return DAYS.map((label, i) => ({
       label,
-      val: currOrders.filter(o => new Date(o.createdAt).getDay() === i)
-        .reduce((s, o) => s + (o.total || o.totalAmount || 0), 0),
+      val: currPaidOrders.filter(o => new Date(o.createdAt).getDay() === i)
+        .reduce((s, o) => s + paidOrderTotal(o), 0),
     }));
-  }, [currOrders]);
+  }, [currPaidOrders]);
 
   // Revenue by hour of day
   const revenueByHour = useMemo(() => {
@@ -453,21 +457,21 @@ export default function StoreAnalytics() {
     ];
     return buckets.map(b => ({
       label: b.label.split('\n')[0],
-      val: currOrders.filter(o => b.hours.includes(new Date(o.createdAt).getHours()))
-        .reduce((s, o) => s + (o.total || o.totalAmount || 0), 0),
+      val: currPaidOrders.filter(o => b.hours.includes(new Date(o.createdAt).getHours()))
+        .reduce((s, o) => s + paidOrderTotal(o), 0),
     }));
-  }, [currOrders]);
+  }, [currPaidOrders]);
 
   // Top products by revenue
   const topProductsByRevenue = useMemo(() => {
     const map = {};
-    currOrders.forEach(o => {
+    currPaidOrders.forEach(o => {
       const name = o.items?.[0]?.product?.title || o.items?.[0]?.name || 'Unknown';
-      map[name] = (map[name] || 0) + (o.total || o.totalAmount || 0);
+      map[name] = (map[name] || 0) + paidOrderTotal(o);
     });
     return Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, 5)
       .map(([label, val]) => ({ label: label.length > 22 ? label.slice(0, 22) + '…' : label, val }));
-  }, [currOrders]);
+  }, [currPaidOrders]);
 
   // Top products by order count
   const topProductsByOrders = useMemo(() => {
@@ -483,14 +487,14 @@ export default function StoreAnalytics() {
   // Top customers
   const topCustomers = useMemo(() => {
     const map = {};
-    currOrders.forEach(o => {
+    currPaidOrders.forEach(o => {
       const name = o.user?.name || 'Unknown';
       if (!map[name]) map[name] = { name, email: o.user?.email || '', spend: 0, orders: 0 };
-      map[name].spend += (o.total || o.totalAmount || 0);
+      map[name].spend += paidOrderTotal(o);
       map[name].orders += 1;
     });
     return Object.values(map).sort((a, b) => b.spend - a.spend).slice(0, 5);
-  }, [currOrders]);
+  }, [currPaidOrders]);
 
   const filterLabel = { today: 'Today', yesterday: 'Yesterday', '3d': 'Last 3 days', '7d': 'Last 7 days', custom: selectedDate || 'Custom' }[quickFilter];
 

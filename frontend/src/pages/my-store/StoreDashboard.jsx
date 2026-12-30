@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import storeAdminService from '../../services/storeAdminService';
+import { isPaidRevenueOrder, paidOrderTotal } from '../../utils/orderRevenue';
 import './StoreDashboard.css';
 
 // ─────────────────────────────────────────────────────────────
@@ -92,6 +93,7 @@ const generateDemoOrders = () => {
       createdAt: d.toISOString(),
       totalAmount: prod.price * qty,
       status: statuses[Math.floor(Math.random() * statuses.length)],
+      paymentStatus: "paid",
       items: [{ product: { title: prod.title }, qty }],
       user: cust,
     });
@@ -486,16 +488,18 @@ export default function StoreDashboard() {
   const prevOrders = useMemo(() => filterByRange(sourceOrders, prevStart, prevEnd), [sourceOrders, preset, customStart, customEnd]);
 
   // ── KPIs
-  const currRevenue = useMemo(() => currOrders.reduce((s, o) => s + (o.total || o.totalAmount || 0), 0), [currOrders]);
-  const prevRevenue = useMemo(() => prevOrders.reduce((s, o) => s + (o.total || o.totalAmount || 0), 0), [prevOrders]);
+  const currPaidOrders = useMemo(() => currOrders.filter(isPaidRevenueOrder), [currOrders]);
+  const prevPaidOrders = useMemo(() => prevOrders.filter(isPaidRevenueOrder), [prevOrders]);
+  const currRevenue = useMemo(() => currPaidOrders.reduce((s, o) => s + paidOrderTotal(o), 0), [currPaidOrders]);
+  const prevRevenue = useMemo(() => prevPaidOrders.reduce((s, o) => s + paidOrderTotal(o), 0), [prevPaidOrders]);
   const revenueGrowth = prevRevenue ? ((currRevenue - prevRevenue) / prevRevenue) * 100 : null;
 
   const currCount = currOrders.length;
   const prevCount = prevOrders.length;
   const orderGrowth = prevCount ? ((currCount - prevCount) / prevCount) * 100 : null;
 
-  const currAOV = currCount ? Math.round(currRevenue / currCount) : 0;
-  const prevAOV = prevCount ? Math.round(prevRevenue / prevCount) : 0;
+  const currAOV = currPaidOrders.length ? Math.round(currRevenue / currPaidOrders.length) : 0;
+  const prevAOV = prevPaidOrders.length ? Math.round(prevRevenue / prevPaidOrders.length) : 0;
   const aovGrowth = prevAOV ? ((currAOV - prevAOV) / prevAOV) * 100 : null;
 
   const pendingFulfill = useMemo(
@@ -531,12 +535,13 @@ export default function StoreDashboard() {
 
       let val = 0;
       if (metric === 'sales') {
-        val = matched.reduce((sum, o) => sum + (o.total || o.totalAmount || 0), 0);
+        val = matched.reduce((sum, o) => sum + paidOrderTotal(o), 0);
       } else if (metric === 'orders') {
         val = matched.length;
       } else if (metric === 'aov') {
-        const rev = matched.reduce((sum, o) => sum + (o.total || o.totalAmount || 0), 0);
-        val = matched.length ? Math.round(rev / matched.length) : 0;
+        const paid = matched.filter(isPaidRevenueOrder);
+        const rev = paid.reduce((sum, o) => sum + paidOrderTotal(o), 0);
+        val = paid.length ? Math.round(rev / paid.length) : 0;
       } else {
         // Live shoppers (simulated timeline wave)
         val = Math.max(1, Math.round(liveShoppers + Math.sin(i * 1.2) * 3 + (Math.sin(i * 0.4) * 2)));

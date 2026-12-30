@@ -36,7 +36,7 @@ const StoreCustomersList = () => {
           );
 
           const totalSpent = customerOrders.reduce((acc, o) => {
-            if (o.paymentStatus?.toLowerCase() === 'paid') {
+            if (o.paymentStatus?.toLowerCase() === 'paid' && o.orderStatus !== 'cancelled') {
               return acc + (o.total || o.totalAmount || 0);
             }
             return acc;

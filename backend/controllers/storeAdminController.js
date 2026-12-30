@@ -18,8 +18,10 @@ exports.getDashboardStats = async (req, res) => {
     const activeProductsCount = await Product.countDocuments({ isPublished: true });
     const liveUsers = await User.countDocuments(); 
     
-    // Calculate total revenue from all orders
-    const orders = await Order.find();
+    // Revenue is money actually collected: paid orders that were not cancelled.
+    const orders = await Order.find({ paymentStatus: "paid", orderStatus: { $ne: "cancelled" } })
+      .select("total")
+      .lean();
     const totalRevenue = orders.reduce((acc, order) => acc + (order.total || 0), 0);
 
     const lowStockCount = await Product.countDocuments({ inventory: { $lt: 10 } });

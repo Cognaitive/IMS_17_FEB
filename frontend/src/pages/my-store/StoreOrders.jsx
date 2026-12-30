@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import storeAdminService from '../../services/storeAdminService';
 import { isUsnBrand } from '../../utils/usn';
+import { paidOrderTotal } from '../../utils/orderRevenue';
 import './StoreDashboard.css';
 import './StoreAdminTables.css';
 
@@ -201,7 +202,7 @@ const StoreOrders = () => {
   const stats = {
     total: orders.length,
     pending: orders.filter(o => o.orderStatus === 'pending').length,
-    revenue: orders.reduce((acc, o) => acc + (o.total || o.totalAmount || 0), 0),
+    revenue: orders.reduce((acc, o) => acc + paidOrderTotal(o), 0),
     paid: orders.filter(o => o.paymentStatus?.toLowerCase() === 'paid').length
   };
 

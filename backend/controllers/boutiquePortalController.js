@@ -38,6 +38,83 @@ function formatAddress(user) {
     .join(", ");
 }
 
+function isPaidWebsiteOrder(order) {
+  return (
+    order &&
+    String(order.paymentStatus || "").toLowerCase() === "paid" &&
+    order.orderStatus !== "cancelled"
+  );
+}
+
+function isWebsiteVisit(visit) {
+  return Boolean(
+    visit && (visit.source === "website" || String(visit.id || "").startsWith("ims_order_"))
+  );
+}
+
+function moneyCents(value) {
+  return Math.round((Number(value) || 0) * 100);
+}
+
+// Split the amount actually collected on the order across its lines.
+// Weights come from the recorded item prices. Shipping is included because
+// the Orders page total is the amount paid.
+function allocatePaidLineCents(items, paidTotal) {
+  const lines = Array.isArray(items) ? items : [];
+  const cents = Math.max(0, moneyCents(paidTotal));
+  if (!lines.length) return [];
+  const quantities = lines.map((item) => Math.max(1, Number(item.quantity) || 1));
+  const weights = lines.map((item, index) => Math.max(0, Number(item.price) || 0) * quantities[index]);
+  const weightSum = weights.reduce((sum, weight) => sum + weight, 0);
+  const basis = weightSum > 0 ? weights : quantities;
+  const basisSum = basis.reduce((sum, value) => sum + value, 0) || lines.length;
+  const raw = basis.map((value) => (cents * value) / basisSum);
+  const shares = raw.map((value) => Math.floor(value));
+  let remainder = cents - shares.reduce((sum, value) => sum + value, 0);
+  const order = raw
+    .map((value, index) => ({ index, frac: value - Math.floor(value) }))
+    .sort((a, b) => b.frac - a.frac || a.index - b.index);
+  for (let i = 0; i < remainder; i += 1) shares[order[i % order.length].index] += 1;
+  return shares;
+}
+
+function websiteSalesFromOrder(order, visitId, soldAt) {
+  const items = Array.isArray(order.items) ? order.items : [];
+  const lineCents = allocatePaidLineCents(items, order.total);
+  return items.map((item, index) => {
+    const quantity = Math.max(1, Number(item.quantity) || 1);
+    return {
+      id: `${visitId}_${index}`,
+      productId: item.product ? String(item.product) : "",
+      productTitle: item.name || "",
+      sku: item.variantSku || item.name || "",
+      quantity,
+      soldPrice: lineCents[index] / 100 / quantity,
+      soldAt,
+      soldByStaffId: null,
+      staffCode: "",
+      staffName: "Website",
+      orderNumber: order.orderNumber || "",
+      channel: "website",
+    };
+  });
+}
+
+function websiteSalesMatch(existing, next) {
+  if (!Array.isArray(existing) || existing.length !== next.length) return false;
+  return next.every((sale, index) => {
+    const current = existing[index] || {};
+    return (
+      String(current.id || "") === sale.id &&
+      Number(current.quantity || 1) === sale.quantity &&
+      Math.round((Number(current.soldPrice) || 0) * Math.max(1, Number(current.quantity) || 1) * 100) ===
+        Math.round(sale.soldPrice * sale.quantity * 100) &&
+      String(current.orderNumber || "") === sale.orderNumber &&
+      String(current.channel || "") === "website"
+    );
+  });
+}
+
 function isDemoCustomer(customer) {
   const name = String((customer && customer.name) || "").trim().toLowerCase();
   const phone = String((customer && customer.phone) || "").replace(/\D/g, "");
@@ -344,9 +421,10 @@ async function computeImportedState(state) {
   const users = await User.find({ role: { $in: ["user", "User"] } })
     .select("name email mobile addresses createdAt updatedAt")
     .lean();
-  const orders = await Order.find({ orderStatus: { $ne: "cancelled" } })
-    .select("user items createdAt paidAt orderNumber paymentStatus")
+  const orders = await Order.find({})
+    .select("user items createdAt paidAt orderNumber paymentStatus orderStatus total")
     .lean();
+  const paidOrders = orders.filter(isPaidWebsiteOrder);
 
   const cleaned = stripDemoCustomers(state.customers, state.visits);
   const customers = cleaned.customers.map((customer) => ({ ...customer }));
@@ -386,43 +464,49 @@ async function computeImportedState(state) {
   }
 
   const customerByImsId = byImsId;
-  const existingVisitIds = new Set(visits.map((visit) => visit.id));
   const orderByVisitId = new Map(orders.map((order) => [`ims_order_${String(order._id)}`, order]));
+  const keptVisits = [];
+  for (const visit of visits) {
+    if (!isWebsiteVisit(visit)) {
+      keptVisits.push(visit);
+      continue;
+    }
+    const order = orderByVisitId.get(visit.id);
+    if (!isPaidWebsiteOrder(order)) {
+      changed = true;
+      continue;
+    }
+    keptVisits.push(visit);
+  }
+  visits.length = 0;
+  visits.push(...keptVisits);
+  const existingVisitIds = new Set(visits.map((visit) => visit.id));
   for (const visit of visits) {
     const order = orderByVisitId.get(visit.id);
-    if (!order) continue;
-    if (visit.orderNumber !== order.orderNumber || visit.source !== "website") {
+    if (!order || !isWebsiteVisit(visit)) continue;
+    const soldAt = new Date(order.paidAt || order.createdAt || visit.visitDate || Date.now()).toISOString();
+    const sales = websiteSalesFromOrder(order, visit.id, soldAt);
+    const needsMeta = visit.orderNumber !== order.orderNumber || visit.source !== "website";
+    if (needsMeta || !websiteSalesMatch(visit.sales, sales)) {
       visit.orderNumber = order.orderNumber || "";
       visit.source = "website";
       visit.enquiryNotes = order.orderNumber ? `Website order ${order.orderNumber}` : visit.enquiryNotes || "Website order";
-      for (const sale of visit.sales || []) {
-        sale.orderNumber = order.orderNumber || "";
-        sale.channel = "website";
-        if (!sale.staffName || sale.staffName === "Online order") sale.staffName = "Website";
-      }
+      visit.sales = sales;
+      visit.productsViewed = sales.map((sale) => ({
+        id: sale.productId,
+        sku: sale.sku,
+        title: sale.productTitle,
+      }));
       changed = true;
     }
   }
-  for (const order of orders) {
+  for (const order of paidOrders) {
     const customer = customerByImsId.get(String(order.user));
     if (!customer) continue;
     const visitId = `ims_order_${String(order._id)}`;
     if (existingVisitIds.has(visitId)) continue;
     const soldAt = new Date(order.paidAt || order.createdAt || Date.now()).toISOString();
-    const sales = (order.items || []).map((item, index) => ({
-      id: `${visitId}_${index}`,
-      productId: item.product ? String(item.product) : "",
-      productTitle: item.name || "",
-      sku: item.variantSku || item.name || "",
-      quantity: item.quantity || 1,
-      soldPrice: Number(item.price) || 0,
-      soldAt,
-      soldByStaffId: null,
-      staffCode: "",
-      staffName: "Website",
-      orderNumber: order.orderNumber || "",
-      channel: "website",
-    }));
+    const sales = websiteSalesFromOrder(order, visitId, soldAt);
     visits.push({
       id: visitId,
       customerId: customer.id,
