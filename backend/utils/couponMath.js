@@ -1,6 +1,6 @@
-const CHRISTMAS10_CODE = "CHRISTMAS10";
-const CHRISTMAS10_PERCENT = 10;
-const CHRISTMAS10_MAX_DISCOUNT = 2000;
+const HNY10_CODE = "HNY10";
+const HNY10_PERCENT = 10;
+const HNY10_MAX_DISCOUNT = 2000;
 
 function roundInr(value) {
   return Math.round((Number(value) || 0) * 100) / 100;
@@ -10,13 +10,13 @@ function normalizeCouponCode(code) {
   return String(code || "").trim().toUpperCase();
 }
 
-function isChristmas10(code) {
-  return normalizeCouponCode(code) === CHRISTMAS10_CODE;
+function isHny10(code) {
+  return normalizeCouponCode(code) === HNY10_CODE;
 }
 
 /**
  * Product-subtotal discount. Shipping is never part of the eligible base.
- * CHRISTMAS10 is always 10% of eligible amount, capped at ₹2000, even if
+ * HNY10 is always 10% of eligible amount, capped at ₹2000, even if
  * the stored coupon document is later edited.
  */
 function computeCouponDiscount({ coupon, eligibleAmount }) {
@@ -26,9 +26,9 @@ function computeCouponDiscount({ coupon, eligibleAmount }) {
   const code = normalizeCouponCode(coupon.code);
   let discount = 0;
 
-  if (isChristmas10(code)) {
-    discount = eligible * (CHRISTMAS10_PERCENT / 100);
-    discount = Math.min(discount, CHRISTMAS10_MAX_DISCOUNT);
+  if (isHny10(code)) {
+    discount = eligible * (HNY10_PERCENT / 100);
+    discount = Math.min(discount, HNY10_MAX_DISCOUNT);
   } else if (coupon.discountType === "fixed") {
     discount = Math.min(Number(coupon.discountValue) || 0, eligible);
   } else {
@@ -43,30 +43,30 @@ function computeCouponDiscount({ coupon, eligibleAmount }) {
   return discount;
 }
 
-function christmas10CouponDoc() {
+function hny10CouponDoc() {
   return {
-    code: CHRISTMAS10_CODE,
-    discountPercentage: CHRISTMAS10_PERCENT,
+    code: HNY10_CODE,
+    discountPercentage: HNY10_PERCENT,
     discountType: "percentage",
-    discountValue: CHRISTMAS10_PERCENT,
-    maxDiscountAmount: CHRISTMAS10_MAX_DISCOUNT,
+    discountValue: HNY10_PERCENT,
+    maxDiscountAmount: HNY10_MAX_DISCOUNT,
     method: "code",
     eligibility: "all",
     appliesTo: "all",
     minOrderAmount: 0,
-    // 1 Jan 2027 23:59:59 IST
-    validUntil: new Date("2027-01-01T18:29:59.000Z"),
+    // 31 Jan 2027 23:59:59 IST — coupon schema requires validUntil
+    validUntil: new Date("2027-01-31T18:29:59.000Z"),
     isActive: true,
   };
 }
 
 module.exports = {
-  CHRISTMAS10_CODE,
-  CHRISTMAS10_PERCENT,
-  CHRISTMAS10_MAX_DISCOUNT,
+  HNY10_CODE,
+  HNY10_PERCENT,
+  HNY10_MAX_DISCOUNT,
   roundInr,
   normalizeCouponCode,
-  isChristmas10,
+  isHny10,
   computeCouponDiscount,
-  christmas10CouponDoc,
+  hny10CouponDoc,
 };

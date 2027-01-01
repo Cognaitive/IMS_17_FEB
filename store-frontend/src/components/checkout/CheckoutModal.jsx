@@ -463,7 +463,7 @@ export default function CheckoutModal({
                 <div className="mt-5 border-t border-white/10 pt-4">
                   <p className="text-[9px] font-black uppercase tracking-[0.2em] text-white/40 mb-2">Discount Code</p>
                   {!activeAppliedCoupon && (
-                    <p className="mb-2 text-[10px] font-medium text-white/50">Use CHRISTMAS10 for 10% off, up to ₹2,000.</p>
+                    <p className="mb-2 text-[10px] font-medium text-white/50">New Year offer: use HNY10 for 10% off, up to ₹2,000.</p>
                   )}
                   {activeAppliedCoupon ? (
                     <div className="flex items-center justify-between rounded-lg border border-green-500/20 bg-green-500/5 px-3 py-2 text-[12px]">
@@ -686,7 +686,7 @@ export default function CheckoutModal({
                     <div>
                       <p className="text-[10px] font-black uppercase tracking-[0.18em] text-neutral-500 mb-2">Discount Code</p>
                       {!activeAppliedCoupon && (
-                        <p className="mb-2 text-[11px] font-medium text-neutral-500">Use CHRISTMAS10 for 10% off, up to ₹2,000.</p>
+                        <p className="mb-2 text-[11px] font-medium text-neutral-500">New Year offer: use HNY10 for 10% off, up to ₹2,000.</p>
                       )}
                       {activeAppliedCoupon ? (
                         <div className="flex items-center justify-between rounded-lg border border-green-200 bg-green-50/50 px-3 py-2">

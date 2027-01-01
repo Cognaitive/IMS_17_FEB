@@ -4,20 +4,20 @@ const { computeCouponDiscount, normalizeCouponCode } = require("../utils/couponM
 
 describe("coupon math", () => {
   it("normalizes coupon codes case-insensitively", () => {
-    assert.equal(normalizeCouponCode(" christmas10 "), "CHRISTMAS10");
+    assert.equal(normalizeCouponCode(" hny10 "), "HNY10");
   });
 
-  it("gives 10% when CHRISTMAS10 is under the ₹2000 cap", () => {
+  it("gives 10% when HNY10 is under the ₹2000 cap", () => {
     const discount = computeCouponDiscount({
-      coupon: { code: "CHRISTMAS10", discountType: "percentage", discountPercentage: 50 },
+      coupon: { code: "HNY10", discountType: "percentage", discountPercentage: 50 },
       eligibleAmount: 14995,
     });
     assert.equal(discount, 1499.5);
   });
 
-  it("caps CHRISTMAS10 at ₹2000", () => {
+  it("caps HNY10 at ₹2000", () => {
     const discount = computeCouponDiscount({
-      coupon: { code: "christmas10", discountType: "percentage", discountPercentage: 10, maxDiscountAmount: 2000 },
+      coupon: { code: "hny10", discountType: "percentage", discountPercentage: 10, maxDiscountAmount: 2000 },
       eligibleAmount: 170000,
     });
     assert.equal(discount, 2000);
